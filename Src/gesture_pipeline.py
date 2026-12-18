@@ -1,6 +1,6 @@
 """Orchestrates classic detection, gating, landmark inference and action dispatch."""
 from __future__ import annotations
-
+import traceback
 import time
 from dataclasses import dataclass
 from typing import Optional
@@ -320,7 +320,8 @@ class GesturePipeline:
                                 self._last_dispatched = gesture
 
         except Exception as exc:
-            return PipelineResult(observation=None, gate_active=False, error=str(exc))
+            traceback.print_exc()
+            return PipelineResult(observation=None,gate_active=False, error=f"{type(exc).__name__}: {exc}" )
 
         return result
 

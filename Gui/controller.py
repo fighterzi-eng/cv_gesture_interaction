@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import threading
 import time
-
+import sys
 from PySide6.QtCore import QObject, QPoint, Signal
 from PySide6.QtGui import QGuiApplication, QImage
 
@@ -228,7 +228,11 @@ class GestureGui(QObject):
     def _open_camera_handle(self, cfg: tuple):
         cv2 = self._backend["cv2"]
         idx, width, height, auto_wb, auto_exp = cfg
-        cap = cv2.VideoCapture(idx)
+        if sys.platform.startswith("linux"):
+            cap = cv2.VideoCapture(idx, cv2.CAP_V4L2)
+            cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+        else:
+            cap = cv2.VideoCapture(idx)
         if not cap or not cap.isOpened():
             if cap:
                 cap.release()

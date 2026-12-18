@@ -53,16 +53,16 @@ class SkinDetector:
         validate_skin_config(p)
 
         self.rebuild_interval = int(p["rebuild_interval"])
-        self.pct_lo = p["pct_lo"]
-        self.pct_hi = p["pct_hi"]
-        self.coverage = p["coverage"]
+        self.pct_lo = float(p["pct_lo"])
+        self.pct_hi = float(p["pct_hi"])
+        self.coverage = float(p["coverage"])
         self.params = None
-        self.cov_min = p["cov_min"]
-        self.cov_max = p["cov_max"]
-        self.step = p["step"]
-        self._frozen = False                              # set True while a hand is tracked
-        self.frac_lo = p["frac_lo"]
-        self.frac_hi = p["frac_hi"]
+        self.cov_min = float(p["cov_min"])
+        self.cov_max = float(p["cov_max"])
+        self.step = float(p["step"])
+        self._frozen = False
+        self.frac_lo = float(p["frac_lo"])
+        self.frac_hi = float(p["frac_hi"])
         self.frac = None
         self._frame = 0
         self._kernel = np.ones((5, 5), np.uint8)
