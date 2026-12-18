@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=My App
+Path=/home/john/cv_gesture_interaction
+Exec=/home/john/cv_gesture_interaction/.venv/bin/python3 /home/john/cv_gesture_interaction/main.py
+Icon=/home/john/cv_gesture_interaction/icon.png
+Terminal=false
