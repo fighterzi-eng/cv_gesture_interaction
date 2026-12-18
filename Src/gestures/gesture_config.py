@@ -23,7 +23,6 @@ DEFAULT_GESTURE_CONFIG: Dict[str, Any] = {
     "dynamic_enabled": True,
     "pinch_enabled": True,
     "two_hand_zoom_enabled": True,
-    "drag_enabled": True,
     "swipe_enabled": True,
     "confidence_threshold": 0.65,
     # Static gesture thresholds (palm-normalized)
@@ -56,7 +55,6 @@ DEFAULT_GESTURE_CONFIG: Dict[str, Any] = {
     "actions": {
         "thumbs_up": "volume_up",
         "thumbs_down": "volume_down",
-        "ok_sign": "drag",
         "rock": "none",
         "call_me": "none",
         "swipe_left": "none",
@@ -66,7 +64,6 @@ DEFAULT_GESTURE_CONFIG: Dict[str, Any] = {
         "wave": "none",
         "push": "none",
         "pull": "none",
-        "pinch_drag": "drag",
         "pinch_zoom": "zoom",
     },
 }

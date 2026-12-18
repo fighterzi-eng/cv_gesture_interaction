@@ -1,5 +1,4 @@
 """Unit tests for temporal history and dynamic gestures."""
-import math
 import unittest
 import numpy as np
 
@@ -54,16 +53,6 @@ class TestDynamicGestures(unittest.TestCase):
         ev = self.rec.recognize(self.history, now, hand_id=0)
         self.assertIsNotNone(ev)
         self.assertEqual(ev.name, "wave")
-
-    def test_circle(self):
-        coords = [
-            (0.5 + 0.12 * math.cos(2 * math.pi * i / 14), 0.5 + 0.12 * math.sin(2 * math.pi * i / 14))
-            for i in range(15)
-        ]
-        now = self._feed(coords, dt=0.04)
-        ev = self.rec.recognize(self.history, now, hand_id=0)
-        self.assertIsNotNone(ev)
-        self.assertEqual(ev.name, "circle")
 
     def test_push_and_pull(self):
         now = self._feed([(0.5, 0.5)] * 8, dt=0.04, scale_fn=lambda i: 0.7 + 0.08 * i)

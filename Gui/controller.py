@@ -47,9 +47,12 @@ class GestureGui(QObject):
         self.preview.moved.connect(lambda p: self._remember("camera_pos", p))
         self.gmap.moved.connect(lambda p: self._remember("map_pos", p))
         self._backend = None
+        self._payload_lock = threading.Lock()
+        self._payload = None          # newest vision result waiting for the GUI thread
+        self._payload_posted = False
         self._preview_visible = False
         self._dev_visible = False
-        self._frameReady.connect(self._on_frame_ready)
+        self._frameReady.connect(self._drain_payload)
         self._statusReady.connect(self.set_test_status)
         self._apply_params()
 
@@ -303,6 +306,11 @@ class GestureGui(QObject):
         fps = 0.0
 
         try:
+            if b["pipeline"] is not None:
+                try:
+                    b["pipeline"]._ensure_tracker()          # load MediaPipe now, not on the first gesture
+                except Exception as exc:
+                    self._statusReady.emit(f"Model load error: {exc}")
             while not stop_event.is_set():
                 if not frame_event.wait(timeout=0.1):
                     continue
@@ -447,7 +455,7 @@ class GestureGui(QObject):
                         status += f" | hold: {remaining:.1f}s"
 
             # Emit a complete, GUI-safe payload.
-                self._frameReady.emit({
+                self._post_payload({
                 "frame_img": frame_img,
                 "masks": masks,
                 "shapes": shapes,
@@ -460,6 +468,7 @@ class GestureGui(QObject):
                 "gesture": getattr(result, "gesture", None),
                 "pending_gesture": getattr(result, "pending_gesture", None),
                 "action_text": getattr(result, "action_text", None),
+                "action_done": getattr(result, "action_done", False),
                 "confirm_remaining": getattr(result, "confirm_remaining", 0.0),
                 "confirm_total": getattr(result, "confirm_total", 0.0),
             })
@@ -468,6 +477,37 @@ class GestureGui(QObject):
             if b["pipeline"] is not None:
                 b["pipeline"].close()
 
+
+    # Only the newest result is kept for the GUI thread. Previously every frame was queued, so when the
+    # GUI was slower than the camera the queue grew and toasts/previews showed seconds-old state.
+    _STICKY_KEYS = ("mode_switched", "video_suggestion", "action_done")
+
+    def _post_payload(self, data: dict):
+        with self._payload_lock:
+            old = self._payload
+            if old is not None:                      # never lose one-shot events from a dropped frame
+                for key in self._STICKY_KEYS:
+                    if old.get(key) and not data.get(key):
+                        data[key] = old[key]
+                        if key == "action_done" and not data.get("action_text"):
+                            data["action_text"] = old.get("action_text")
+                            data["gesture"] = old.get("gesture")
+            self._payload = data
+            if self._payload_posted:
+                return
+            self._payload_posted = True
+        self._frameReady.emit(None)
+
+    def _drain_payload(self, _=None):
+        with self._payload_lock:
+            data, self._payload = self._payload, None
+            self._payload_posted = False
+        if data is not None:
+            try:
+                self._on_frame_ready(data)
+            except Exception:
+                import traceback
+                traceback.print_exc()
 
     def stop_backend(self):
         if not self._backend:
@@ -540,25 +580,24 @@ class GestureGui(QObject):
         action_text = data["action_text"]
         hold_total = data.get("confirm_total") or self._mode_hold_seconds(active_mode)
         if pending and action_text:
+            # holding: show the countdown; restart the toast if the hold timer restarted
             prev_rem = b.get("last_remaining")
             if b["last_toast"] != pending or (prev_rem is not None and data["confirm_remaining"] > prev_rem + 0.1):
                 self.show_gesture(pending, action_text, hold_total)
                 b["last_toast"] = pending
             b["last_remaining"] = data["confirm_remaining"]
             self.update_countdown(data["confirm_remaining"])
-        elif gesture and action_text and action_text != "Move mouse" and b["last_toast"] != gesture:
-            self.show_gesture(
-                gesture,
-                action_text,
-                hold_total,
-            )
-            self.update_countdown(0.0)
-            b["last_toast"] = gesture
-            b["last_remaining"] = None
-        elif not gesture:
+        elif data.get("action_done") and gesture and action_text:
+            # action fired: brief confirmation, then it hides by itself
+            if self.params["general"]["show_confirmation"]:
+                self.toast.show_done(gesture, action_text)
             b["last_toast"] = None
             b["last_remaining"] = None
-            if not self.toast.video_suggestion_active:
+        else:
+            # released / changed gesture / nothing pending: cancel the hold toast right away
+            b["last_toast"] = None
+            b["last_remaining"] = None
+            if not self.toast.video_suggestion_active and not self.toast.done_active:
                 self.hide_gesture()
 
     def _mode_hold_seconds(self, mode):

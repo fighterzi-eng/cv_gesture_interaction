@@ -39,12 +39,12 @@ DEFAULTS = {
         "show_gesture_map": True,
         "auto_video_mode": False,
         "active_mode": "system_actions",
-        "move_mouse_gesture": "one",
         "mode_switch_gesture": "thumbs_up",
         "screenshot_dir": "screenshots",
         "volume_step": 5,
         "zoom_modifier": "ctrl",
     },
+    # Mouse movement (General mode only)
     "input": {
         "cursor_margin": 0.12,
         "cursor_smoothing": 0.35,
@@ -67,6 +67,7 @@ DEFAULTS = {
         {"gesture": "fist",  "key": "F",     "action": "Fullscreen"},
     ],
     "system_actions": [
+        {"gesture": "one", "action": "move_mouse"},
         {"gesture": "two", "action": "left_click"},
         {"gesture": "three", "action": "right_click"},
         {"gesture": "four", "action": "scroll_up"},
@@ -127,6 +128,10 @@ DEFAULTS = {
 }
 
 
+# Actions that no longer exist (drag & drop). Old saved files may still contain them.
+REMOVED_ACTIONS = {"drag"}
+
+
 def _merge(base, over):
     """Defaults overlaid with user values (unknown keys ignored, missing keys filled)."""
     out = copy.deepcopy(base)
@@ -178,11 +183,7 @@ def load_parameters(path=PARAMS_FILE):
     if switch_gesture not in SWITCH_GESTURES:
         switch_gesture = "thumbs_up"
     merged["general"]["mode_switch_gesture"] = switch_gesture
-    move_gesture = merged["general"].get("move_mouse_gesture", "one")
-    if move_gesture not in SWITCH_GESTURES or move_gesture == switch_gesture:
-        move_gesture = next(g for g in SWITCH_GESTURES if g != switch_gesture)
-    merged["general"]["move_mouse_gesture"] = move_gesture
-    permanent = {switch_gesture, move_gesture}
+    permanent = {switch_gesture}
     for mode in ("system_actions", "applications", "video_player"):
         seen = set()
         items = []
@@ -190,12 +191,19 @@ def load_parameters(path=PARAMS_FILE):
             if not isinstance(item, dict):
                 continue
             gesture = item.get("gesture")
-            if gesture in GESTURES and gesture not in permanent and gesture not in seen:                
+            if gesture in GESTURES and gesture not in permanent and gesture not in seen:
                 seen.add(gesture)
-                items.append(copy.deepcopy(item))
+                item = copy.deepcopy(item)
+                if item.get("action") in REMOVED_ACTIONS:      # old mouse mapping -> does nothing now
+                    item["action"] = "none"
+                items.append(item)
         merged[mode] = items
     if merged["general"].get("active_mode") not in ("system_actions", "video_player", "applications"):
         merged["general"]["active_mode"] = "system_actions"
+    acts = merged["gestures"].get("actions", {})
+    for name, act in list(acts.items()):
+        if act in REMOVED_ACTIONS:
+            acts[name] = "none"
     try:
         merged["camera"]["index"] = int(merged["camera"]["index"])
     except (TypeError, ValueError):

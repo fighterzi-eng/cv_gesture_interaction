@@ -155,10 +155,6 @@ class GestureMapWindow(OverlayWindow):
             self._add_legend_row(item["gesture"], self._mode_text(mode, item))
 
         permanent_rows = []
-        
-        move_gesture = params.get("general", {}).get("move_mouse_gesture")
-        if move_gesture:
-            permanent_rows.append((move_gesture, "Move mouse"))
         switch_gesture = params.get("general", {}).get("mode_switch_gesture")
         if switch_gesture:
             permanent_rows.append((switch_gesture, "Switch mode (3s)"))
@@ -334,6 +330,7 @@ class ToastWindow(OverlayWindow):
         h.addWidget(self.ring)
         self._total = 3.0
         self.video_suggestion_active = False
+        self.done_active = False
         self._notice_timer = QTimer(self)
         self._notice_timer.setSingleShot(True)
         self._notice_timer.timeout.connect(self.hide_toast)
@@ -341,6 +338,7 @@ class ToastWindow(OverlayWindow):
     def show_gesture(self, gid, action_text, total_seconds):
         self._notice_timer.stop()
         self.video_suggestion_active = False
+        self.done_active = False
         self.icon.show()
         self.pills.show()
         self.notice_button.hide()
@@ -348,21 +346,16 @@ class ToastWindow(OverlayWindow):
         self._total = float(total_seconds)
         self.icon.setPixmap(gesture_pixmap(gid, 54))
         self.head.setText(
-            "GESTURE DETECTED: " + GESTURE_NAMES[gid].upper()
+            "GESTURE DETECTED: " + GESTURE_NAMES.get(gid, gid).upper()
         )
         self.title.setText(action_text)
         self.ring.set_value(self._total, self._total)
 
-        scr = QGuiApplication.primaryScreen().availableGeometry()
-        self.move(
-            scr.center().x() - self.width() // 2,
-            scr.bottom() - self.height() - 20,
-        )
-        self.show()
-        self.raise_()
+        self._place_and_show()
 
     def show_video_suggestion(self):
         self.video_suggestion_active = True
+        self.done_active = False
         self.icon.hide()
         self.pills.hide()
         self.ring.hide()
@@ -386,7 +379,29 @@ class ToastWindow(OverlayWindow):
     def set_remaining(self, remaining):
         self.ring.set_value(remaining, self._total)
 
+    def show_done(self, gid, action_text, linger_ms=900):
+        """Short 'action triggered' toast that hides itself (no hold / release pills, no ring)."""
+        self.video_suggestion_active = False
+        self.done_active = True
+        self.icon.show()
+        self.icon.setPixmap(gesture_pixmap(gid, 54))
+        self.pills.hide()
+        self.ring.hide()
+        self.notice_button.hide()
+        self.head.setText("DONE: " + GESTURE_NAMES.get(gid, gid).upper())
+        self.title.setText(action_text)
+        self._place_and_show()
+        self._notice_timer.start(linger_ms)
+
+    def _place_and_show(self):
+        scr = QGuiApplication.primaryScreen().availableGeometry()
+        self.move(scr.center().x() - self.width() // 2, scr.bottom() - self.height() - 20)
+        if not self.isVisible():
+            self.show()
+        self.raise_()
+
     def hide_toast(self):
         self._notice_timer.stop()
         self.video_suggestion_active = False
+        self.done_active = False
         self.hide()

@@ -70,12 +70,16 @@ class ActionDispatcher:
         "paste": "Paste (Ctrl+V)",
         "volume_up": "Volume up",
         "volume_down": "Volume down",
-        "drag": "Drag & drop",
         "zoom": "Pinch zoom",
         "none": "No action",
     }
 
     DEFAULT_VOLUME_STEP = 5  # percent per gesture
+
+    PYAUTOGUI_ACTIONS = (
+        "left_click", "right_click", "double_click", "scroll_up", "scroll_down",
+        "press_enter", "press_escape", "press_space", "copy", "paste",
+    )
 
     def __init__(self, params: dict, cursor_margin: float = 0.12, cursor_smoothing: float = 0.35):
         self.cursor_margin = max(0.0, min(0.4, float(cursor_margin)))
@@ -117,8 +121,8 @@ class ActionDispatcher:
             return
         self._warned_wayland = True
         print(
-            "Warning: Wayland session detected. pyautogui needs X11 to move the mouse, "
-            "send keys and take screenshots. Log in with 'Ubuntu on Xorg' (or your "
+            "Warning: Wayland session detected. pyautogui needs X11 to send keys, "
+            "scroll and take screenshots. Log in with 'Ubuntu on Xorg' (or your "
             "distro's X11 session) for reliable behavior."
         )
 
@@ -155,7 +159,7 @@ class ActionDispatcher:
                 import pyautogui
             except ImportError as exc:
                 raise RuntimeError(
-                    "Install pyautogui to control the mouse and keyboard."
+                    "Install pyautogui to send keyboard and scroll input."
                 ) from exc
             except Exception as exc:  # e.g. no DISPLAY on Linux, missing Xlib/tkinter
                 raise RuntimeError(
@@ -187,13 +191,8 @@ class ActionDispatcher:
         raw = (key or "").strip()
         return self.KEY_MAP.get(raw.lower(), raw.lower())
 
-    DESKTOP_NAV_ACTIONS = ("move_mouse", "left_click", "right_click")
-    
     def mapping_for_mode(self, gesture: str, mode: str = "system_actions") -> Optional[dict]:
         if mode == "video_player":
-            sys_item = self.mapping_for(gesture)
-            if sys_item and sys_item.get("action") in self.DESKTOP_NAV_ACTIONS:
-                return sys_item
             return next(
                 (item for item in self.params.get("video_player", [])
                  if item.get("gesture") == gesture),
@@ -209,9 +208,6 @@ class ActionDispatcher:
 
     def describe_mode(self, gesture: str, mode: str = "system_actions") -> str:
         if mode == "video_player":
-            sys_item = self.mapping_for(gesture)
-            if sys_item and sys_item.get("action") in self.DESKTOP_NAV_ACTIONS:
-                return self.describe(gesture)
             item = self.mapping_for_mode(gesture, mode)
             if not item:
                 return "No video shortcut"
@@ -225,9 +221,6 @@ class ActionDispatcher:
 
     def dispatch_mode(self, gesture: str, mode: str = "system_actions") -> bool:
         if mode == "video_player":
-            sys_item = self.mapping_for(gesture)
-            if sys_item and sys_item.get("action") in self.DESKTOP_NAV_ACTIONS:
-                return self.dispatch(gesture)
             item = self.mapping_for_mode(gesture, mode)
             if not item:
                 return False
@@ -423,7 +416,7 @@ class ActionDispatcher:
     # Actions
     # ------------------------------------------------------------------
     def execute_action(self, action: str) -> bool:
-        if action in ("none", "move_mouse"):
+        if action in ("none", "move_mouse"):      # moving is continuous: see move_normalized()
             return False
 
         if action == "volume_up":
@@ -434,6 +427,9 @@ class ActionDispatcher:
 
         if action == "take_screenshot":
             return self._take_screenshot()
+
+        if action not in self.PYAUTOGUI_ACTIONS:      # unknown / removed actions never touch the input layer
+            return False
 
         pg = self._input()
 
@@ -472,18 +468,10 @@ class ActionDispatcher:
 
         return True
 
-    def move_cursor(self, hand, frame_size) -> bool:
+    def move_cursor(self, hand, frame_size=None) -> bool:
         if hand is None or len(hand.points) <= 8:
             return False
-
-        pg = self._input()
-        width, height = pg.size()
-        if width < 3 or height < 3:
-            return False
-
-        raw_x = float(hand.points[8][0])
-        raw_y = float(hand.points[8][1])
-        return self.move_normalized(raw_x, raw_y)
+        return self.move_normalized(float(hand.points[8][0]), float(hand.points[8][1]))
 
     def move_normalized(self, raw_x: float, raw_y: float) -> bool:
         pg = self._input()
@@ -508,16 +496,7 @@ class ActionDispatcher:
         # Keep a 1px margin from screen edges to avoid triggering pyautogui's (0, 0) failsafe.
         px = max(1, min(width - 2, int(round(sx * (width - 1)))))
         py = max(1, min(height - 2, int(round(sy * (height - 1)))))
-
         pg.moveTo(px, py, duration=0)
-        return True
-
-    def mouse_down(self) -> bool:
-        self._input().mouseDown()
-        return True
-
-    def mouse_up(self) -> bool:
-        self._input().mouseUp()
         return True
 
     def zoom_step(self, ticks: int) -> bool:

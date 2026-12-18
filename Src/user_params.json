@@ -6,7 +6,6 @@
     "show_gesture_map": true,
     "auto_video_mode": false,
     "active_mode": "applications",
-    "move_mouse_gesture": "one",
     "mode_switch_gesture": "thumbs_up",
     "screenshot_dir": "screenshots",
     "volume_step": 5,
@@ -86,6 +85,10 @@
   ],
   "system_actions": [
     {
+      "gesture": "one",
+      "action": "move_mouse"
+    },
+    {
       "gesture": "two",
       "action": "left_click"
     },
@@ -161,7 +164,6 @@
     "dynamic_enabled": true,
     "pinch_enabled": true,
     "two_hand_zoom_enabled": true,
-    "drag_enabled": true,
     "swipe_enabled": true,
     "confidence_threshold": 0.65,
     "finger_extend_ratio": 1.08,
@@ -189,7 +191,6 @@
     "actions": {
       "thumbs_up": "volume_up",
       "thumbs_down": "volume_down",
-      "ok_sign": "drag",
       "rock": "none",
       "call_me": "none",
       "swipe_left": "none",
@@ -199,7 +200,6 @@
       "wave": "none",
       "push": "none",
       "pull": "none",
-      "pinch_drag": "drag",
       "pinch_zoom": "zoom"
     }
   }

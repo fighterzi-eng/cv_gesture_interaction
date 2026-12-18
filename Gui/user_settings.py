@@ -47,7 +47,6 @@ ACTIONS = {
     "paste": "Paste (Ctrl+V)",
     "volume_up": "Volume up",
     "volume_down": "Volume down",
-    "drag": "Drag & drop",
     "zoom": "Pinch zoom",
     "none": "No action",
 }
@@ -98,13 +97,6 @@ class UserSettingsDialog(DialogWindow):
         )
         if self._switch_gesture not in SWITCH_GESTURES:
             self._switch_gesture = "thumbs_up"
-        self._move_gesture = self._general.get(
-            "move_mouse_gesture", "one"
-        )
-        if self._move_gesture not in SWITCH_GESTURES or self._move_gesture == self._switch_gesture:
-            self._move_gesture = next(
-                g for g in SWITCH_GESTURES if g != self._switch_gesture
-            )
         self._mode = self._general.get("active_mode", "system_actions")
         if self._mode not in MODE_LABELS:
             self._mode = "system_actions"
@@ -120,7 +112,6 @@ class UserSettingsDialog(DialogWindow):
         self._load_working()
         self._sync_toggles()
         self._sync_mode_tabs()
-        self._sync_move_gesture()
         self._sync_switch_gesture()
         self._rebuild()
         self.show_centered()
@@ -175,32 +166,15 @@ class UserSettingsDialog(DialogWindow):
             row.addWidget(label, 1)
             row.addWidget(toggle)
             layout.addLayout(row)
-        move_row = QHBoxLayout()
-        move_label = QLabel("Permanent move mouse gesture")
-        move_label.setObjectName("settingLabel")
-        self._move_combo = GestureCombo(
-            self._move_gesture,
-            self._permanent_used_gestures,
-            choices=SWITCH_GESTURES,
-            disabled_provider=lambda: self._mapped_gestures() | {self._switch_gesture},
-        )
-        self._move_combo.setFixedSize(220, 38)
-        self._move_combo.gestureChosen.connect(self._change_move_gesture)
-        move_row.addWidget(move_label, 1)
-        move_row.addWidget(self._move_combo)
-        move_action = QLabel("Move mouse (all modes)")
-        move_action.setObjectName("note")
-        move_row.addWidget(move_action)
-        layout.addLayout(move_row)
-
         switch_row = QHBoxLayout()
         switch_label = QLabel("Permanent mode switch gesture")
         switch_label.setObjectName("settingLabel")
         self._switch_combo = GestureCombo(
-            self._permanent_used_gestures,
             self._switch_gesture,
+            self._permanent_used_gestures,
             choices=SWITCH_GESTURES,
-            disabled_provider=lambda: self._mapped_gestures() | {self._move_gesture},        )
+            disabled_provider=self._mapped_gestures,
+        )
         self._switch_combo.setFixedSize(220, 38)
         self._switch_combo.gestureChosen.connect(self._change_switch_gesture)
         switch_row.addWidget(switch_label, 1)
@@ -272,12 +246,6 @@ class UserSettingsDialog(DialogWindow):
         for mode, button in self._mode_buttons.items():
             button.setChecked(mode == self._mode)
 
-    def _sync_move_gesture(self):
-        if hasattr(self, "_move_combo"):
-            self._move_combo.setCurrentIndex(
-                SWITCH_GESTURES.index(self._move_gesture)
-            )
-
     def _sync_switch_gesture(self):
         if hasattr(self, "_switch_combo"):
             self._switch_combo.setCurrentIndex(
@@ -292,28 +260,12 @@ class UserSettingsDialog(DialogWindow):
         }
 
     def _permanent_used_gestures(self):
-        return self._mapped_gestures() | {self._switch_gesture, self._move_gesture}
-
-    def _change_move_gesture(self, gesture):
-        if (
-            gesture not in SWITCH_GESTURES
-            or gesture == self._move_gesture
-            or gesture == self._switch_gesture
-            or gesture in self._mapped_gestures()
-        ):
-            self._sync_move_gesture()
-            return
-
-        self._move_gesture = gesture
-        self._general["move_mouse_gesture"] = gesture
-        self._sync_move_gesture()
-        self._rebuild()
+        return self._mapped_gestures() | {self._switch_gesture}
 
     def _change_switch_gesture(self, gesture):
         if (
             gesture not in SWITCH_GESTURES
             or gesture == self._switch_gesture
-            or gesture == self._move_gesture
             or gesture in self._mapped_gestures()
         ):
             self._sync_switch_gesture()
@@ -342,7 +294,7 @@ class UserSettingsDialog(DialogWindow):
     def _update_headers(self):
         if self._mode == "system_actions":
             self._note.setText(
-                "General mode: control the mouse and use system shortcuts."
+                "General mode: move the mouse, click, scroll, volume, screenshots and other system shortcuts."
             )
             self._h1.setText("GESTURE")
             self._h2.setText("SYSTEM FUNCTION")
@@ -401,9 +353,9 @@ class UserSettingsDialog(DialogWindow):
             item["gesture"] if item else None,
             lambda: (
                 {entry["gesture"] for entry in self._items()}
-                | {self._switch_gesture, self._move_gesture}
+                | {self._switch_gesture}
             ),
-            disabled_provider=lambda: {self._switch_gesture, self._move_gesture},
+            disabled_provider=lambda: {self._switch_gesture},
         )
         gesture.setProperty("slot", "filled" if item else "empty")
         gesture.setFixedSize(186, 38)
@@ -491,7 +443,7 @@ class UserSettingsDialog(DialogWindow):
         return combo
 
     def _on_gesture(self, index, gesture):
-        if gesture in (self._switch_gesture, self._move_gesture):
+        if gesture == self._switch_gesture:
             QTimer.singleShot(0, self._rebuild)
             return
 
@@ -541,7 +493,6 @@ class UserSettingsDialog(DialogWindow):
     def _commit(self):
         self._general["active_mode"] = self._mode
         self._general["auto_video_mode"] = False
-        self._general["move_mouse_gesture"] = self._move_gesture
         self._general["mode_switch_gesture"] = self._switch_gesture
         self._params["general"].update(self._general)
         self._params["system_actions"] = copy.deepcopy(self._actions)
@@ -556,7 +507,6 @@ class UserSettingsDialog(DialogWindow):
     def _reset(self):
         defaults = copy.deepcopy(DEFAULTS)
         self._general = defaults["general"]       
-        self._move_gesture = defaults["general"]["move_mouse_gesture"]
         self._switch_gesture = defaults["general"]["mode_switch_gesture"]
         self._actions = defaults["system_actions"]
         self._apps = defaults["applications"]
@@ -564,7 +514,6 @@ class UserSettingsDialog(DialogWindow):
         self._mode = "system_actions"
         self._sync_toggles()
         self._sync_mode_tabs()
-        self._sync_move_gesture()
         self._sync_switch_gesture()
         self._rebuild()
         self.modeChanged.emit(self._mode)

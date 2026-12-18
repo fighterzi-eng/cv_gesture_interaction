@@ -70,9 +70,11 @@ SECTIONS = [
         ("model", "gate_enabled", "Enable classic detector as model gate", "bool"),
         ("model", "gate_active_seconds", "Keep model active after hand presence (seconds)", "float", 0.1, 30.0, 0.1, 1),
     ]),
-    ("Mouse control", False, [
+    ("Mouse movement (General mode only)", False, [
         ("input", "cursor_margin", "Cursor edge margin", "float", 0.0, 0.4, 0.01, 2),
         ("input", "cursor_smoothing", "Cursor smoothing", "float", 0.05, 1.0, 0.01, 2),
+    ]),
+    ("System actions", False, [
         ("general", "volume_step", "Volume step (%)", "int", 1, 50, 1),
         ("general", "zoom_modifier", "Zoom modifier", "choice", ["ctrl", "alt", "shift"]),
         ("general", "screenshot_dir", "Screenshot directory", "text"),
@@ -82,7 +84,6 @@ SECTIONS = [
         ("gestures", "dynamic_enabled", "Enable dynamic gestures", "bool"),
         ("gestures", "pinch_enabled", "Enable pinch gestures", "bool"),
         ("gestures", "two_hand_zoom_enabled", "Enable two-hand zoom", "bool"),
-        ("gestures", "drag_enabled", "Enable drag gesture", "bool"),
         ("gestures", "swipe_enabled", "Enable swipe gestures", "bool"),
         ("gestures", "confidence_threshold", "Gesture confidence threshold", "float", 0.0, 1.0, 0.01, 2),
         ("gestures", "finger_extend_ratio", "Finger extension ratio", "float", 0.5, 2.0, 0.01, 2),
