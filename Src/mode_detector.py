@@ -1,4 +1,4 @@
-"""Detect when a video player or streaming app is active in the foreground."""
+"""Detect YouTube or a video player for a manual-mode suggestion."""
 from __future__ import annotations
 
 import subprocess
@@ -10,18 +10,11 @@ VIDEO_KEYWORDS = (
     "vlc",
     "mpv",
     "youtube",
-    "netflix",
-    "twitch",
-    "disney+",
-    "prime video",
     "quicktime",
     "iina",
     "potplayer",
     "media player",
     "kmplayer",
-    "plex",
-    "crunchyroll",
-    "hbo max",
 )
 
 
@@ -122,7 +115,7 @@ def get_active_window_class() -> str:
 
 
 class VideoModeDetector:
-    """Throttled foreground-window check for automatic video player mode switching."""
+    """Throttled foreground-window check used only for a video-mode suggestion."""
 
     def __init__(
         self,

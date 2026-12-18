@@ -4,9 +4,17 @@
     "hide_camera": false,
     "lock_windows": false,
     "show_gesture_map": true,
-    "auto_video_mode": true,
-    "active_mode": "system_actions",
-    "screenshot_dir": "screenshots"
+    "auto_video_mode": false,
+    "active_mode": "applications",
+    "move_mouse_gesture": "one",
+    "mode_switch_gesture": "thumbs_up",
+    "screenshot_dir": "screenshots",
+    "volume_step": 5,
+    "zoom_modifier": "ctrl"
+  },
+  "input": {
+    "cursor_margin": 0.12,
+    "cursor_smoothing": 0.35
   },
   "windows": {
     "hud_pos": [
@@ -14,33 +22,18 @@
       69
     ],
     "camera_pos": [
-      1502,
-      97
+      1255,
+      56
     ],
     "map_pos": [
-      1722,
-      323
+      90,
+      136
     ]
   },
   "applications": [
     {
-      "gesture": "five",
-      "name": "Chrome",
-      "path": ""
-    },
-    {
       "gesture": "two",
       "name": "Telegram",
-      "path": ""
-    },
-    {
-      "gesture": "one",
-      "name": "Discord",
-      "path": ""
-    },
-    {
-      "gesture": "fist",
-      "name": "Microsoft Edge",
       "path": ""
     },
     {
@@ -52,19 +45,19 @@
       "gesture": "four",
       "name": "Firefox",
       "path": ""
+    },
+    {
+      "gesture": "five",
+      "name": "Chrome",
+      "path": ""
+    },
+    {
+      "gesture": "fist",
+      "name": "Microsoft Edge",
+      "path": ""
     }
   ],
   "video_player": [
-    {
-      "gesture": "five",
-      "key": "Space",
-      "action": "Play / Pause"
-    },
-    {
-      "gesture": "one",
-      "key": "→",
-      "action": "Seek forward 10s"
-    },
     {
       "gesture": "two",
       "key": "←",
@@ -81,6 +74,11 @@
       "action": "Volume down"
     },
     {
+      "gesture": "five",
+      "key": "Space",
+      "action": "Play / Pause"
+    },
+    {
       "gesture": "fist",
       "key": "F",
       "action": "Fullscreen"
@@ -88,12 +86,12 @@
   ],
   "system_actions": [
     {
-      "gesture": "one",
-      "action": "move_mouse"
-    },
-    {
       "gesture": "two",
       "action": "left_click"
+    },
+    {
+      "gesture": "three",
+      "action": "right_click"
     },
     {
       "gesture": "four",
@@ -106,22 +104,6 @@
     {
       "gesture": "fist",
       "action": "none"
-    },
-    {
-      "gesture": "thumbs_up",
-      "action": "volume_up"
-    },
-    {
-      "gesture": "thumbs_down",
-      "action": "volume_down"
-    },
-    {
-      "gesture": "ok_sign",
-      "action": "drag"
-    },
-    {
-      "gesture": "pinch",
-      "action": "zoom"
     }
   ],
   "camera": {
@@ -132,12 +114,14 @@
     "auto_exposure": false,
     "show_fps": true,
     "show_landmarks": true,
-    "show_hand_box": true
+    "show_hand_box": true,
+    "show_classic_points": true,
+    "show_classic_outline": true
   },
   "tracking": {
     "blur_kernel": 5,
     "motion_history": 500,
-    "motion_var_threshold": 8,
+    "motion_var_threshold": 5,
     "seed_dilate": 3,
     "skin_close": 1,
     "join_k": 5,
@@ -153,7 +137,13 @@
     "min_tracking_confidence": 0.6,
     "gate_enabled": true,
     "gate_active_seconds": 3.0,
-    "gesture_stable_frames": 3
+    "gesture_stable_frames": 3,
+    "action_hold_seconds": 2.0,
+    "applications_hold_seconds": 3.0,
+    "video_player_hold_seconds": 3.0,
+    "mode_switch_hold_seconds": 3.0,
+    "scroll_interval": 0.15,
+    "absent_reset_frames": 5
   },
   "skin": {
     "rebuild_interval": 100,
@@ -193,7 +183,7 @@
     "zoom_max_scale": 3.0,
     "zoom_smoothing": 0.35,
     "zoom_cooldown_s": 0.35,
-    "zoom_step_threshold": 0.08,
+    "zoom_step_threshold": 0.05,
     "zoom_min_hand_separation": 0.12,
     "zoom_confirm_frames": 2,
     "actions": {
@@ -204,8 +194,8 @@
       "call_me": "none",
       "swipe_left": "none",
       "swipe_right": "none",
-      "swipe_up": "scroll_up",
-      "swipe_down": "scroll_down",
+      "swipe_up": "none",
+      "swipe_down": "none",
       "wave": "none",
       "push": "none",
       "pull": "none",

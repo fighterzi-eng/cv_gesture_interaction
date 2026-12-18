@@ -8,20 +8,24 @@ from PySide6.QtWidgets import (QComboBox, QFrame, QHBoxLayout, QLabel, QPushButt
                                QVBoxLayout, QWidget)
 
 from Src.params import DEFAULTS, save_parameters
-from Gui.widgets import (CameraView, CollapsibleSection, DialogWindow, TestWindow, Toggle, make_spin)
+from Gui.widgets import (CameraView, CollapsibleSection, DialogWindow, NumField, TestWindow, Toggle, make_spin)
 
 # (group, key, label, type, ...)  type: bool | int lo hi step | float lo hi step dec | choice [options]
 # ("#", "Title") is a sub heading.
 SECTIONS = [
     ("Camera", True, [
         ("camera", "index", "Camera index (VideoCapture)", "int", 0, 10, 1),
+        ("camera", "width", "Frame width", "int", 320, 1920, 160),
+        ("camera", "height", "Frame height", "int", 240, 1080, 120),
         ("camera", "auto_white_balance", "Auto white balance (AUTO_WB)", "bool"),
         ("camera", "auto_exposure", "Auto exposure (AUTO_EXPOSURE)", "bool"),
     ]),
     ("Camera view display (GUI only)", True, [
         ("camera", "show_fps", "Show FPS", "bool"),
-        ("camera", "show_landmarks", "Show points: centroid, fingertips, valleys", "bool"),
-        ("camera", "show_hand_box", "Show hand outline and hull lines", "bool"),
+        ("camera", "show_landmarks", "Show finger landmarks & skeleton", "bool"),
+        ("camera", "show_hand_box", "Show recognized hand rectangle & label", "bool"),
+        ("camera", "show_classic_points", "Show classic points (centroid, tips, valleys)", "bool"),
+        ("camera", "show_classic_outline", "Show classic hand outline & hull lines", "bool"),
         ("@", "test"),                                   # 'Show test window' button
     ]),
     ("Hand detection (classic_detector.py)", False, [
@@ -55,13 +59,63 @@ SECTIONS = [
         ("model", "min_hand_presence_confidence", "Hand presence confidence", "float", 0.0, 1.0, 0.05, 2),
         ("model", "min_tracking_confidence", "Tracking confidence", "float", 0.0, 1.0, 0.05, 2),
         ("model", "gesture_stable_frames", "Frames required to confirm gesture", "int", 1, 30, 1),
+        ("model", "absent_reset_frames", "Absent frames before gesture reset", "int", 1, 60, 1),
+        ("model", "scroll_interval", "Repeated action interval (seconds)", "float", 0.0, 2.0, 0.05, 2),
+        ("model", "action_hold_seconds", "General hold time (seconds)", "float", 0.0, 10.0, 0.1, 1),
+        ("model", "applications_hold_seconds", "App shortcut hold time (seconds)", "float", 0.0, 10.0, 0.1, 1),
+        ("model", "video_player_hold_seconds", "Video shortcut hold time (seconds)", "float", 0.0, 10.0, 0.1, 1),
+        ("model", "mode_switch_hold_seconds", "Mode switch hold time (seconds)", "float", 0.0, 15.0, 0.5, 1),
     ]),
     ("Hand activation gate", False, [
         ("model", "gate_enabled", "Enable classic detector as model gate", "bool"),
         ("model", "gate_active_seconds", "Keep model active after hand presence (seconds)", "float", 0.1, 30.0, 0.1, 1),
     ]),
+    ("Mouse control", False, [
+        ("input", "cursor_margin", "Cursor edge margin", "float", 0.0, 0.4, 0.01, 2),
+        ("input", "cursor_smoothing", "Cursor smoothing", "float", 0.05, 1.0, 0.01, 2),
+        ("general", "volume_step", "Volume step (%)", "int", 1, 50, 1),
+        ("general", "zoom_modifier", "Zoom modifier", "choice", ["ctrl", "alt", "shift"]),
+        ("general", "screenshot_dir", "Screenshot directory", "text"),
+    ]),
+    ("Gesture recognition", False, [
+        ("gestures", "static_extended_enabled", "Enable static hand-shape gestures", "bool"),
+        ("gestures", "dynamic_enabled", "Enable dynamic gestures", "bool"),
+        ("gestures", "pinch_enabled", "Enable pinch gestures", "bool"),
+        ("gestures", "two_hand_zoom_enabled", "Enable two-hand zoom", "bool"),
+        ("gestures", "drag_enabled", "Enable drag gesture", "bool"),
+        ("gestures", "swipe_enabled", "Enable swipe gestures", "bool"),
+        ("gestures", "confidence_threshold", "Gesture confidence threshold", "float", 0.0, 1.0, 0.01, 2),
+        ("gestures", "finger_extend_ratio", "Finger extension ratio", "float", 0.5, 2.0, 0.01, 2),
+        ("gestures", "thumb_extend_ratio", "Thumb extension ratio", "float", 0.5, 2.0, 0.01, 2),
+        ("gestures", "ok_pinch_ratio", "OK-sign pinch ratio", "float", 0.1, 0.9, 0.01, 2),
+        ("gestures", "thumb_vertical_ratio", "Thumb direction ratio", "float", 0.1, 1.0, 0.01, 2),
+        ("gestures", "history_size", "Gesture history frames", "int", 4, 120, 1),
+        ("gestures", "history_window_s", "Gesture history window (seconds)", "float", 0.1, 3.0, 0.05, 2),
+        ("gestures", "swipe_min_disp", "Minimum swipe distance", "float", 0.1, 5.0, 0.1, 2),
+        ("gestures", "swipe_min_velocity", "Minimum swipe velocity", "float", 0.1, 10.0, 0.1, 2),
+        ("gestures", "swipe_dominance", "Swipe direction dominance", "float", 1.0, 5.0, 0.1, 2),
+        ("gestures", "wave_min_reversals", "Wave direction reversals", "int", 1, 10, 1),
+        ("gestures", "wave_min_amp", "Minimum wave amplitude", "float", 0.1, 2.0, 0.05, 2),
+        ("gestures", "push_pull_scale_delta", "Push/pull scale change", "float", 0.05, 1.0, 0.01, 2),
+        ("gestures", "dynamic_cooldown_s", "Dynamic gesture cooldown (seconds)", "float", 0.0, 3.0, 0.05, 2),
+        ("gestures", "pinch_close_ratio", "Pinch close ratio", "float", 0.1, 0.9, 0.01, 2),
+        ("gestures", "pinch_open_ratio", "Pinch open ratio", "float", 0.1, 1.0, 0.01, 2),
+        ("gestures", "zoom_min_scale", "Minimum zoom scale", "float", 0.1, 1.0, 0.01, 2),
+        ("gestures", "zoom_max_scale", "Maximum zoom scale", "float", 1.0, 5.0, 0.1, 2),
+        ("gestures", "zoom_smoothing", "Zoom smoothing", "float", 0.05, 1.0, 0.01, 2),
+        ("gestures", "zoom_cooldown_s", "Zoom cooldown (seconds)", "float", 0.0, 3.0, 0.05, 2),
+        ("gestures", "zoom_step_threshold", "Zoom step threshold", "float", 0.01, 0.5, 0.01, 2),
+        ("gestures", "zoom_min_hand_separation", "Minimum hand separation", "float", 0.01, 1.0, 0.01, 2),
+        ("gestures", "zoom_confirm_frames", "Zoom confirmation frames", "int", 1, 10, 1),
+    ]),
 ]
-LIVE_OPTIONS = {("camera", "show_fps"), ("camera", "show_landmarks"), ("camera", "show_hand_box")}
+LIVE_OPTIONS = {
+    ("camera", "show_fps"),
+    ("camera", "show_landmarks"),
+    ("camera", "show_hand_box"),
+    ("camera", "show_classic_points"),
+    ("camera", "show_classic_outline"),
+}
 
 
 class DeveloperSettingsDialog(DialogWindow):
@@ -105,7 +159,7 @@ class DeveloperSettingsDialog(DialogWindow):
         body = QWidget()
         body.setAutoFillBackground(False)
         bv = QVBoxLayout(body)
-        bv.setContentsMargins(0, 0, 8, 0)
+        bv.setContentsMargins(0, 0, 14, 0)
         bv.setSpacing(8)
         for name, expanded, fields in SECTIONS:
             bv.addWidget(self._section(name, expanded, fields))
@@ -125,7 +179,7 @@ class DeveloperSettingsDialog(DialogWindow):
             foot.addWidget(b)
         right.addLayout(foot)
         rw = QWidget()
-        rw.setFixedWidth(500)
+        rw.setFixedWidth(540)
         rw.setLayout(right)
         right.setContentsMargins(10, 0, 0, 0)
         h.addWidget(rw)
@@ -176,6 +230,8 @@ class DeveloperSettingsDialog(DialogWindow):
                 w.setChecked(bool(v))
             elif isinstance(w, QComboBox):
                 w.setCurrentText(str(v))
+            elif isinstance(w, NumField):
+                w.setValue(float(v))
             elif isinstance(w, QLineEdit):
                 w.setText(str(v))
             else:
@@ -187,6 +243,8 @@ class DeveloperSettingsDialog(DialogWindow):
                 v = w.isChecked()
             elif isinstance(w, QComboBox):
                 v = w.currentText()
+            elif isinstance(w, NumField):
+                v = w.value()
             elif isinstance(w, QLineEdit):
                 v = w.text().strip()
             else:
@@ -200,8 +258,13 @@ class DeveloperSettingsDialog(DialogWindow):
 
     def _preview_options(self):
         g = lambda a, b: self._w[(a, b)].isChecked()
-        self.view.set_options(g("camera", "show_fps"), g("camera", "show_landmarks"),
-                              g("camera", "show_hand_box"))
+        self.view.set_options(
+            g("camera", "show_fps"),
+            g("camera", "show_landmarks"),
+            g("camera", "show_hand_box"),
+            g("camera", "show_classic_points"),
+            g("camera", "show_classic_outline"),
+        )
 
     def open_dialog(self):
         self._load()
@@ -237,8 +300,10 @@ class DeveloperSettingsDialog(DialogWindow):
         self.applied.emit(self._params)
 
     def _reset(self):
-        for g in ("camera", "tracking", "skin", "model"):
+        for g in ("camera", "tracking", "skin", "model", "input", "gestures"):
             self._params[g] = copy.deepcopy(DEFAULTS[g])
+        for key in ("volume_step", "zoom_modifier", "screenshot_dir"):
+            self._params["general"][key] = DEFAULTS["general"][key]
         self._load()
         save_parameters(self._params)       # defaults written to the json straight away
         self.applied.emit(self._params)

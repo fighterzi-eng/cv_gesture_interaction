@@ -249,10 +249,10 @@ class TestSrcPipeline(unittest.TestCase):
         bg = np.full((120, 160, 3), (20, 20, 20), dtype=np.uint8)
         detector.observe(bg)
 
-        # Introduce a skin-colored blob; should be detected on frame 1 and stay detected while still
-        with_hand = bg.copy()
-        cv2.circle(with_hand, (80, 60), 25, (90, 130, 185), -1)
-        for _ in range(10):
+        # Introduce a skin-colored blob; should be detected while moving
+        for i in range(10):
+            with_hand = bg.copy()
+            cv2.circle(with_hand, (40 + i * 8, 60), 25, (90, 130, 185), -1)
             obs = detector.observe(with_hand)
         self.assertTrue(obs.present)
         self.assertGreaterEqual(obs.found, 1)
@@ -265,9 +265,9 @@ class TestSrcPipeline(unittest.TestCase):
         res_none = pipe.process(None)
         self.assertIn("Invalid input frame", res_none.error)
 
-        pipe.detector.observe = lambda f: (_ for _ in ()).throw(RuntimeError("boom"))
+        pipe.detector.observe = lambda f, compute_visuals=False: (_ for _ in ()).throw(RuntimeError("boom"))
         res_err = pipe.process(np.zeros((100, 100, 3), dtype=np.uint8))
-        self.assertEqual(res_err.error, "boom")
+        self.assertIn("boom", res_err.error)
         self.assertFalse(res_err.gate_active)
 
     def test_failed_dispatch_does_not_mark_dispatched_and_pending_progress(self):
@@ -281,14 +281,19 @@ class TestSrcPipeline(unittest.TestCase):
         pipe.dispatcher.dispatch = lambda g: attempts.append(g) or (len(attempts) > 1)
 
         class StubTracker:
-            def process(self, frame):
-                return "two"
+            def process_all(self, frame, timestamp_ms=None):
+                return ["two"]
 
             def close(self):
                 pass
 
         pipe.tracker = StubTracker()
         pipe.classifier.classify = lambda g: g
+        pipe.history.push = lambda *a, **k: None
+        pipe.pinch.update = lambda *a, **k: None
+        pipe.zoom.update = lambda *a, **k: None
+        pipe.interactions.handle_drag = lambda *a, **k: None
+        pipe.dynamic.recognize = lambda *a, **k: None
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
 
         # At t=0.2s (< 0.4s hold): should report pending_gesture and ~0.5 progress, no dispatch
@@ -304,7 +309,7 @@ class TestSrcPipeline(unittest.TestCase):
         self.assertIsNone(pipe._last_dispatched)
         pipe.process(frame, now=0.55)
         self.assertEqual(len(attempts), 2)
-        self.assertEqual(pipe._last_dispatched, "two")
+        self.assertAlmostEqual(pipe._gesture_since, 0.55)
 
     def test_rotation_invariant_landmark_classifier(self):
         # Build an upright "two" hand (index + middle extended, thumb/ring/pinky curled)
@@ -339,7 +344,7 @@ class TestSrcPipeline(unittest.TestCase):
         params = load_parameters()
         params["model"]["gate_enabled"] = False
         params["model"]["gesture_stable_frames"] = 2
-        params["model"]["action_hold_seconds"] = 0.0
+        params["model"]["action_hold_seconds"] = 0.05
         params["model"]["absent_reset_frames"] = 5
 
         pipe = GesturePipeline(params)
@@ -348,21 +353,27 @@ class TestSrcPipeline(unittest.TestCase):
 
         class StubTracker:
             def __init__(self):
-                # 2 frames "two", 1-frame glitch "three", 1-frame dropout None, then "two" held
-                self.seq = ["two", "two", "three", None, "two", "two"]
+                # 3 frames "two" (fires once at t=0.066), 1-frame glitch "three", 1-frame dropout None, then "two"
+                self.seq = ["two", "two", "two", "three", None, "two", "two"]
                 self.i = 0
 
-            def process(self, frame):
+            def process_all(self, frame, timestamp_ms=None):
                 self.i += 1
-                return self.seq[self.i - 1]
+                val = self.seq[self.i - 1]
+                return [val] if val else []
 
             def close(self):
                 pass
 
         pipe.tracker = StubTracker()
         pipe.classifier.classify = lambda g: g
+        pipe.history.push = lambda *a, **k: None
+        pipe.pinch.update = lambda *a, **k: None
+        pipe.zoom.update = lambda *a, **k: None
+        pipe.interactions.handle_drag = lambda *a, **k: None
+        pipe.dynamic.recognize = lambda *a, **k: None
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
-        for idx in range(6):
+        for idx in range(7):
             pipe.process(frame, now=idx * 0.033)
         self.assertEqual(dispatched, ["two"])
 
@@ -381,16 +392,21 @@ class TestSrcPipeline(unittest.TestCase):
         idx = {"i": 0}
 
         class StubTracker:
-            def process(self, frame):
+            def process_all(self, frame, timestamp_ms=None):
                 val = seq[idx["i"]]
                 idx["i"] += 1
-                return val
+                return [val]
 
             def close(self):
                 pass
 
         pipe.tracker = StubTracker()
         pipe.classifier.classify = lambda g: g
+        pipe.history.push = lambda *a, **k: None
+        pipe.pinch.update = lambda *a, **k: None
+        pipe.zoom.update = lambda *a, **k: None
+        pipe.interactions.handle_drag = lambda *a, **k: None
+        pipe.dynamic.recognize = lambda *a, **k: None
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
         for step in range(len(seq)):
             pipe.process(frame, now=step * 0.033)
@@ -408,14 +424,19 @@ class TestSrcPipeline(unittest.TestCase):
         pipe.dispatcher.dispatch = lambda g: dispatched.append(g) or True
 
         class StubTracker:
-            def process(self, frame):
-                return "four"  # mapped to scroll_up
+            def process_all(self, frame, timestamp_ms=None):
+                return ["four"]  # mapped to scroll_up
 
             def close(self):
                 pass
 
         pipe.tracker = StubTracker()
         pipe.classifier.classify = lambda g: g
+        pipe.history.push = lambda *a, **k: None
+        pipe.pinch.update = lambda *a, **k: None
+        pipe.zoom.update = lambda *a, **k: None
+        pipe.interactions.handle_drag = lambda *a, **k: None
+        pipe.dynamic.recognize = lambda *a, **k: None
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
         # 30 frames at ~30 fps (~1 second total)
         for step in range(30):

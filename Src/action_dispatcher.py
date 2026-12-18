@@ -78,10 +78,10 @@ class ActionDispatcher:
     DEFAULT_VOLUME_STEP = 5  # percent per gesture
 
     def __init__(self, params: dict, cursor_margin: float = 0.12, cursor_smoothing: float = 0.35):
-        self.update(params)
-        self._pyautogui = None
         self.cursor_margin = max(0.0, min(0.4, float(cursor_margin)))
         self.cursor_smoothing = max(0.05, min(1.0, float(cursor_smoothing)))
+        self.update(params)
+        self._pyautogui = None
         self._smooth_cursor: Optional[tuple[float, float]] = None
         self._warned_wayland = False
         _enable_windows_dpi_awareness()
@@ -95,6 +95,19 @@ class ActionDispatcher:
 
     def update(self, params: dict) -> None:
         self.params = params
+        input_config = params.get("input", {})
+        if not isinstance(input_config, dict):
+            input_config = {}
+        try:
+            margin = float(input_config.get("cursor_margin", 0.12))
+        except (TypeError, ValueError):
+            margin = 0.12
+        try:
+            smoothing = float(input_config.get("cursor_smoothing", 0.35))
+        except (TypeError, ValueError):
+            smoothing = 0.35
+        self.cursor_margin = max(0.0, min(0.4, margin))
+        self.cursor_smoothing = max(0.05, min(1.0, smoothing))
 
     def _general(self, key: str, default):
         return (self.params or {}).get("general", {}).get(key, default)
@@ -175,7 +188,7 @@ class ActionDispatcher:
         return self.KEY_MAP.get(raw.lower(), raw.lower())
 
     DESKTOP_NAV_ACTIONS = ("move_mouse", "left_click", "right_click")
-
+    
     def mapping_for_mode(self, gesture: str, mode: str = "system_actions") -> Optional[dict]:
         if mode == "video_player":
             sys_item = self.mapping_for(gesture)
@@ -218,10 +231,15 @@ class ActionDispatcher:
             item = self.mapping_for_mode(gesture, mode)
             if not item:
                 return False
-            key = self._normalize_key(item.get("key", ""))
+            parts = [part.strip() for part in (item.get("key") or "").split("+")]
+            key = self._normalize_key(parts[-1]) if parts else ""
             if not key:
                 return False
-            self._input().press(key)
+            modifiers = [self._normalize_key(part) for part in parts[:-1] if part]
+            if modifiers:
+                self._input().hotkey(*modifiers, key)
+            else:
+                self._input().press(key)
             return True
         if mode == "applications":
             item = self.mapping_for_mode(gesture, mode)

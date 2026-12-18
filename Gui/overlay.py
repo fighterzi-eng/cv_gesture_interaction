@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QRectF, Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QFont, QGuiApplication, QPainter, QPen
 from PySide6.QtWidgets import (
     QAbstractButton, QFrame, QHBoxLayout, QLabel, QLayout,
@@ -146,38 +146,65 @@ class GestureMapWindow(OverlayWindow):
         while self._lv.count():
             w = self._lv.takeAt(0).widget()
             if w:
+                w.hide()
+                w.setParent(None)
                 w.deleteLater()
 
-        items = params.get(mode, [])
+        items = list(params.get(mode, []))
         for item in items:
-            row = QFrame()
-            row.setObjectName("legendRow")
-            h = QHBoxLayout(row)
-            h.setContentsMargins(8, 4, 8, 4)
-            h.setSpacing(10)
+            self._add_legend_row(item["gesture"], self._mode_text(mode, item))
 
-            gesture = QLabel()
-            gesture.setPixmap(gesture_pixmap(item["gesture"], 28))
-            gesture.setToolTip(GESTURE_NAMES.get(item["gesture"], item["gesture"]))
-            h.addWidget(gesture)
+        permanent_rows = []
+        
+        move_gesture = params.get("general", {}).get("move_mouse_gesture")
+        if move_gesture:
+            permanent_rows.append((move_gesture, "Move mouse"))
+        switch_gesture = params.get("general", {}).get("mode_switch_gesture")
+        if switch_gesture:
+            permanent_rows.append((switch_gesture, "Switch mode (3s)"))
 
-            if mode == "video_player":
-                text = f"{item.get('key', '')}  {item.get('action', '')}".strip()
-            elif mode == "applications":
-                text = item.get("name", "App")
-            else:
-                text = ActionDispatcher.ACTIONS.get(
-                    item.get("action", "none"),
-                    "No action",
-                )
-            action = QLabel(text)
-            action.setObjectName("legendKey")
-            h.addWidget(action)
-            self._lv.addWidget(row)
+        if permanent_rows:
+            if items:
+                line = QFrame()
+                line.setFixedHeight(1)
+                line.setStyleSheet("background:#2e2e36;")
+                self._lv.addWidget(line)
+            perm_lbl = QLabel("PERMANENT (ALL MODES)")
+            perm_lbl.setStyleSheet(f"color:{theme.MUTED};font-size:10px;font-weight:700;padding-left:4px;")
+            self._lv.addWidget(perm_lbl)
+            for gid, text in permanent_rows:
+                self._add_legend_row(gid, text)
 
-        self.legend.setVisible(bool(items))
+        self.legend.setVisible(bool(items or permanent_rows))
+        self.legend.adjustSize()
         self.adjustSize()
+        self.update()
         self.refresh_drag()
+
+    @staticmethod
+    def _mode_text(mode, item):
+        if mode == "video_player":
+            return f"{item.get('key', '')}  {item.get('action', '')}".strip()
+        if mode == "applications":
+            return item.get("name", "App")
+        return ActionDispatcher.ACTIONS.get(item.get("action", "none"), "No action")
+
+    def _add_legend_row(self, gid, text):
+        row = QFrame()
+        row.setObjectName("legendRow")
+        h = QHBoxLayout(row)
+        h.setContentsMargins(8, 4, 8, 4)
+        h.setSpacing(10)
+
+        gesture = QLabel()
+        gesture.setPixmap(gesture_pixmap(gid, 28))
+        gesture.setToolTip(GESTURE_NAMES.get(gid, gid))
+        h.addWidget(gesture)
+
+        action = QLabel(text)
+        action.setObjectName("legendKey")
+        h.addWidget(action)
+        self._lv.addWidget(row)
 
 
 class CameraPreviewWindow(OverlayWindow):
@@ -240,6 +267,8 @@ class CountdownRing(QWidget):
 class ToastWindow(OverlayWindow):
     """Gesture confirmation toast with countdown ring."""
 
+    switchModeRequested = Signal(str)
+
     def __init__(self):
         super().__init__()
         self.setFixedSize(700, 110)
@@ -273,7 +302,9 @@ class ToastWindow(OverlayWindow):
         self.title = QLabel()
         self.title.setStyleSheet("font-size:21px;font-weight:700;")
 
-        pills = QHBoxLayout()
+        self.pills = QWidget()
+        pills = QHBoxLayout(self.pills)
+        pills.setContentsMargins(0, 0, 0, 0)
         pills.setSpacing(10)
 
         for text, bg, bd in (
@@ -290,14 +321,30 @@ class ToastWindow(OverlayWindow):
         pills.addStretch()
         col.addWidget(self.head)
         col.addWidget(self.title)
-        col.addLayout(pills)
+        col.addWidget(self.pills)
+        self.notice_button = QPushButton("Switch to Video Player")
+        self.notice_button.setObjectName("primary")
+        self.notice_button.setCursor(Qt.PointingHandCursor)
+        self.notice_button.clicked.connect(self._request_video_mode)
+        self.notice_button.hide()
+        col.addWidget(self.notice_button)
         h.addLayout(col, 1)
 
         self.ring = CountdownRing()
         h.addWidget(self.ring)
         self._total = 3.0
+        self.video_suggestion_active = False
+        self._notice_timer = QTimer(self)
+        self._notice_timer.setSingleShot(True)
+        self._notice_timer.timeout.connect(self.hide_toast)
 
     def show_gesture(self, gid, action_text, total_seconds):
+        self._notice_timer.stop()
+        self.video_suggestion_active = False
+        self.icon.show()
+        self.pills.show()
+        self.notice_button.hide()
+        self.ring.show()
         self._total = float(total_seconds)
         self.icon.setPixmap(gesture_pixmap(gid, 54))
         self.head.setText(
@@ -314,8 +361,32 @@ class ToastWindow(OverlayWindow):
         self.show()
         self.raise_()
 
+    def show_video_suggestion(self):
+        self.video_suggestion_active = True
+        self.icon.hide()
+        self.pills.hide()
+        self.ring.hide()
+        self.head.setText("VIDEO PLAYER DETECTED")
+        self.title.setText("Switch to Video Player mode?")
+        self.notice_button.show()
+        scr = QGuiApplication.primaryScreen().availableGeometry()
+        self.move(
+            scr.center().x() - self.width() // 2,
+            scr.bottom() - self.height() - 20,
+        )
+        self.show()
+        self.raise_()
+        self._notice_timer.start(8000)
+
+    def _request_video_mode(self):
+        self._notice_timer.stop()
+        self.hide()
+        self.switchModeRequested.emit("video_player")
+
     def set_remaining(self, remaining):
         self.ring.set_value(remaining, self._total)
 
     def hide_toast(self):
+        self._notice_timer.stop()
+        self.video_suggestion_active = False
         self.hide()

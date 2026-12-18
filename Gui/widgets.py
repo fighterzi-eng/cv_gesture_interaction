@@ -480,7 +480,7 @@ class _GestureDelegate(QStyledItemDelegate):
         f.setPixelSize(14)
         f.setBold(current)
         p.setFont(f)
-        p.setPen(QColor("#ff9a3c") if current else QColor(theme.TEXT))
+        p.setPen(QColor("#ff9a3c") if current else (QColor(theme.TEXT) if (opt.state & QStyle.State_Enabled) else QColor(theme.MUTED)))
         p.drawText(QRectF(r.left() + 44, r.top(), r.width() - 100, r.height()),
                    Qt.AlignVCenter | Qt.AlignLeft, GESTURE_NAMES[gid])
         small = QFont(f)
@@ -499,19 +499,21 @@ class _GestureDelegate(QStyledItemDelegate):
 
 
 class GestureCombo(QComboBox):
-    """Dropdown listing the 6 gestures with an 'in use' marker."""
+    """Dropdown listing available gestures with an 'in use' marker."""
     gestureChosen = Signal(str)
 
-    def __init__(self, current=None, used_provider=None, parent=None):
+    def __init__(self, current=None, used_provider=None, parent=None, choices=None, disabled_provider=None):
         super().__init__(parent)
         self.setObjectName("gestureCombo")
         self._used = used_provider or (lambda: set())
+        self._disabled = disabled_provider or (lambda: set())
+        self._gestures = tuple(choices or GESTURES)
         self.setItemDelegate(_GestureDelegate(self))
-        for g in GESTURES:
+        for g in self._gestures:
             self.addItem(QIcon(gesture_pixmap(g, 24)), GESTURE_NAMES[g])
             self.setItemData(self.count() - 1, g, Qt.UserRole)
         self.setPlaceholderText("+  Select gesture")
-        self.setCurrentIndex(GESTURES.index(current) if current else -1)
+        self.setCurrentIndex(self._gestures.index(current) if current in self._gestures else -1)
         self.setCursor(Qt.PointingHandCursor)
         self.activated.connect(lambda i: self.gestureChosen.emit(self.itemData(i, Qt.UserRole)))
         w = self.view().window()
@@ -520,8 +522,13 @@ class GestureCombo(QComboBox):
 
     def showPopup(self):
         used = self._used()
-        for i, g in enumerate(GESTURES):
+        disabled = self._disabled()
+        model = self.model()
+        for i, g in enumerate(self._gestures):
             self.setItemData(i, g in used, Qt.UserRole + 1)
+            item = model.item(i) if hasattr(model, "item") else None
+            if item is not None:
+                item.setEnabled(g not in disabled)
         self.view().setMinimumWidth(max(self.width(), 270))
         super().showPopup()
 
@@ -606,8 +613,12 @@ class CollapsibleSection(QWidget):
 
     def add_row(self, label, widget):
         h = QHBoxLayout()
-        h.addWidget(QLabel(label), 1)
-        h.addWidget(widget, 0, Qt.AlignRight)
+        h.setSpacing(12)
+        lab = QLabel(label)
+        lab.setWordWrap(True)
+        lab.setMinimumWidth(0)
+        h.addWidget(lab, 1)
+        h.addWidget(widget, 0, Qt.AlignRight | Qt.AlignVCenter)
         self.form.addLayout(h)
 
     def add_sub(self, text):
@@ -636,6 +647,7 @@ class CameraView(QWidget):
         self._label = ""
         self._shapes = None         # (contours, lines, points) normalised, drawn like classic_detector
         self.show_fps = self.show_landmarks = self.show_box = True
+        self.show_classic_points = self.show_classic_outline = True
 
     # ---- feed (called by the project)
     def set_frame(self, img: QImage):
@@ -656,8 +668,12 @@ class CameraView(QWidget):
         self._shapes = (contours or [], lines or [], points or []) if (contours or lines or points) else None
         self.update()
 
-    def set_options(self, show_fps, show_landmarks, show_box):
-        self.show_fps, self.show_landmarks, self.show_box = show_fps, show_landmarks, show_box
+    def set_options(self, show_fps, show_landmarks, show_box, show_classic_points=True, show_classic_outline=True):
+        self.show_fps = show_fps
+        self.show_landmarks = show_landmarks
+        self.show_box = show_box
+        self.show_classic_points = show_classic_points
+        self.show_classic_outline = show_classic_outline
         self.update()
 
     # ---- painting
@@ -711,7 +727,7 @@ class CameraView(QWidget):
 
         if self._shapes:
             contours, lines, pts_ = self._shapes
-            if self.show_box:                                  # hand outline + hull lines
+            if self.show_classic_outline:                      # hand outline + hull lines
                 p.setBrush(Qt.NoBrush)
                 p.setPen(QPen(QColor(0, 255, 0), 2))
                 for c in contours:
@@ -720,7 +736,7 @@ class CameraView(QWidget):
                 for a, b in lines:
                     (x1, y1), (x2, y2) = mp(*a), mp(*b)
                     p.drawLine(QPointF(x1, y1), QPointF(x2, y2))
-            if self.show_landmarks:                            # centroid / fingertips / valleys
+            if self.show_classic_points:                       # centroid / fingertips / valleys
                 cols = {"centroid": (QColor(255, 0, 255), 5), "tip": (QColor(255, 0, 125), 5),
                         "far": (QColor(255, 0, 0), 3.5)}
                 p.setPen(Qt.NoPen)
@@ -729,7 +745,7 @@ class CameraView(QWidget):
                     x, y = mp(*q)
                     p.setBrush(col)
                     p.drawEllipse(QPointF(x, y), rad, rad)
-        if self.show_box and self._box and not self._shapes:
+        if self.show_box and self._box:
             x, y = mp(self._box[0], self._box[1])
             bw, bh = self._box[2] * dw, self._box[3] * dh
             p.setPen(QPen(QColor(theme.ORANGE2), 2))
@@ -783,6 +799,8 @@ class TestWindow(QWidget):
         v.setSpacing(4)
         self.status = QLabel("")
         self.status.setStyleSheet(f"color:{theme.MUTED};font-size:11px;")
+        self.status.setWordWrap(True)
+        self.status.setMaximumHeight(38)
         v.addWidget(self.status)
         row = QHBoxLayout()
         row.setSpacing(6)

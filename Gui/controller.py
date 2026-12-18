@@ -39,6 +39,7 @@ class GestureGui(QObject):
         self.hud.quitRequested.connect(self.quitRequested)
         self.user_dlg.applied.connect(self._on_applied)
         self.dev_dlg.applied.connect(self._on_applied)
+        self.toast.switchModeRequested.connect(self._switch_active_mode)
         self.user_dlg.closed.connect(self._dialog_closed)
         self.dev_dlg.closed.connect(self._dialog_closed)
         self.user_dlg.modeChanged.connect(lambda m: self.gmap.set_legend(m, self.params))
@@ -106,7 +107,8 @@ class GestureGui(QObject):
             self.dev_dlg.view.set_detection(box, landmarks, confidence, label)
 
     def set_mode(self, mode=None):
-        self.gmap.set_legend("system_actions", self.params)
+        selected = mode or self.params["general"].get("active_mode", "system_actions")
+        self.gmap.set_legend(selected, self.params)
 
     def show_gesture(self, gesture_id, action_text, hold_seconds):
         if self.params["general"]["show_confirmation"]:
@@ -173,8 +175,17 @@ class GestureGui(QObject):
     def _apply_params(self):
         c = self.params["camera"]
         for v in (self.preview.view, self.dev_dlg.view):
-            v.set_options(c["show_fps"], c["show_landmarks"], c["show_hand_box"])
-        self.gmap.set_legend(self.gmap.mode, self.params)
+            v.set_options(
+                c["show_fps"],
+                c["show_landmarks"],
+                c["show_hand_box"],
+                c.get("show_classic_points", True),
+                c.get("show_classic_outline", True),
+            )
+        self.gmap.set_legend(
+            self.params["general"].get("active_mode", "system_actions"),
+            self.params,
+        )
         self._update_map_visibility()
         self._update_preview_visibility()
 
@@ -412,6 +423,13 @@ class GestureGui(QObject):
 
                     error = getattr(result, "error", None)
                     gate_active = getattr(result, "gate_active", False)
+                    active_mode = getattr(result, "active_mode", "system_actions")
+                    mode_label = {
+                        "system_actions": "General",
+                        "applications": "App shortcuts",
+                        "video_player": "Video player",
+                    }.get(active_mode, active_mode)
+                    status += f" | mode: {mode_label}"
 
                     if error:
                         status += f" | model: {error}"
@@ -421,6 +439,12 @@ class GestureGui(QObject):
                     gesture = getattr(result, "gesture", None)
                     if gesture:
                         status += f" | gesture: {gesture}"
+                    action_text = getattr(result, "action_text", "")
+                    if action_text:
+                        status += f" | action: {action_text}"
+                    remaining = getattr(result, "confirm_remaining", 0.0)
+                    if remaining > 0:
+                        status += f" | hold: {remaining:.1f}s"
 
             # Emit a complete, GUI-safe payload.
                 self._frameReady.emit({
@@ -430,10 +454,14 @@ class GestureGui(QObject):
                 "detection": detection,
                 "fps": fps,
                 "status": status,
+                "active_mode": getattr(result, "active_mode", "system_actions"),
+                "mode_switched": getattr(result, "mode_switched", False),
+                "video_suggestion": getattr(result, "video_suggestion", False),
                 "gesture": getattr(result, "gesture", None),
                 "pending_gesture": getattr(result, "pending_gesture", None),
                 "action_text": getattr(result, "action_text", None),
                 "confirm_remaining": getattr(result, "confirm_remaining", 0.0),
+                "confirm_total": getattr(result, "confirm_total", 0.0),
             })
 
         finally:
@@ -488,30 +516,66 @@ class GestureGui(QObject):
             self.set_detection()
 
         active_mode = data.get("active_mode", "system_actions")
-        if active_mode != self.gmap.mode:
+        if data.get("mode_switched"):
+            self.params["general"]["active_mode"] = active_mode
+            self.user_dlg.set_active_mode(active_mode)
+            self.toast.hide_toast()
+            b["last_toast"] = None
+            self.save_now()
+            self.gmap.set_legend(active_mode, self.params)
+        elif active_mode != self.gmap.mode:
             self.gmap.set_legend(active_mode, self.params)
 
         self.set_fps(data["fps"])
         if data["status"]:
             self.set_test_status(data["status"])
 
+        if data.get("video_suggestion") and not data.get("mode_switched"):
+            self.toast.show_video_suggestion()
+            b["last_toast"] = None
+            return
+
         pending = data["pending_gesture"]
         gesture = data["gesture"]
         action_text = data["action_text"]
+        hold_total = data.get("confirm_total") or self._mode_hold_seconds(active_mode)
         if pending and action_text:
-            hold_total = max(0.05, float(self.params["model"].get("action_hold_seconds", 0.4)))
-            if b["last_toast"] != pending:
+            prev_rem = b.get("last_remaining")
+            if b["last_toast"] != pending or (prev_rem is not None and data["confirm_remaining"] > prev_rem + 0.1):
                 self.show_gesture(pending, action_text, hold_total)
                 b["last_toast"] = pending
+            b["last_remaining"] = data["confirm_remaining"]
             self.update_countdown(data["confirm_remaining"])
-        elif gesture and action_text and b["last_toast"] != gesture:
+        elif gesture and action_text and action_text != "Move mouse" and b["last_toast"] != gesture:
             self.show_gesture(
                 gesture,
                 action_text,
-                self.params["model"]["gate_active_seconds"],
+                hold_total,
             )
             self.update_countdown(0.0)
             b["last_toast"] = gesture
+            b["last_remaining"] = None
         elif not gesture:
             b["last_toast"] = None
-            self.hide_gesture()
+            b["last_remaining"] = None
+            if not self.toast.video_suggestion_active:
+                self.hide_gesture()
+
+    def _mode_hold_seconds(self, mode):
+        key = {
+            "applications": "applications_hold_seconds",
+            "video_player": "video_player_hold_seconds",
+        }.get(mode, "action_hold_seconds")
+        return max(0.05, float(self.params["model"].get(key, 2.0)))
+
+    def _switch_active_mode(self, mode):
+        if mode not in ("system_actions", "applications", "video_player"):
+            return
+        self.params["general"]["active_mode"] = mode
+        self.params["general"]["auto_video_mode"] = False
+        self.user_dlg.set_active_mode(mode)
+        self.gmap.set_legend(mode, self.params)
+        if self._backend:
+            self._apply_backend()
+        else:
+            self.save_now()
