@@ -4,12 +4,14 @@
     "hide_camera": false,
     "lock_windows": false,
     "show_gesture_map": true,
+    "auto_video_mode": true,
+    "active_mode": "system_actions",
     "screenshot_dir": "screenshots"
   },
   "windows": {
     "hud_pos": [
-      1074,
-      249
+      169,
+      69
     ],
     "camera_pos": [
       1502,
@@ -20,6 +22,70 @@
       323
     ]
   },
+  "applications": [
+    {
+      "gesture": "five",
+      "name": "Chrome",
+      "path": ""
+    },
+    {
+      "gesture": "two",
+      "name": "Telegram",
+      "path": ""
+    },
+    {
+      "gesture": "one",
+      "name": "Discord",
+      "path": ""
+    },
+    {
+      "gesture": "fist",
+      "name": "Microsoft Edge",
+      "path": ""
+    },
+    {
+      "gesture": "three",
+      "name": "Steam",
+      "path": ""
+    },
+    {
+      "gesture": "four",
+      "name": "Firefox",
+      "path": ""
+    }
+  ],
+  "video_player": [
+    {
+      "gesture": "five",
+      "key": "Space",
+      "action": "Play / Pause"
+    },
+    {
+      "gesture": "one",
+      "key": "→",
+      "action": "Seek forward 10s"
+    },
+    {
+      "gesture": "two",
+      "key": "←",
+      "action": "Seek back 10s"
+    },
+    {
+      "gesture": "three",
+      "key": "↑",
+      "action": "Volume up"
+    },
+    {
+      "gesture": "four",
+      "key": "↓",
+      "action": "Volume down"
+    },
+    {
+      "gesture": "fist",
+      "key": "F",
+      "action": "Fullscreen"
+    }
+  ],
   "system_actions": [
     {
       "gesture": "one",
@@ -28,10 +94,6 @@
     {
       "gesture": "two",
       "action": "left_click"
-    },
-    {
-      "gesture": "circle",
-      "action": "take_screenshot"
     },
     {
       "gesture": "four",
@@ -74,13 +136,13 @@
   },
   "tracking": {
     "blur_kernel": 5,
-    "motion_history": "500",
-    "motion_var_threshold": "8",
-    "seed_dilate": "3",
-    "skin_close": "1",
-    "join_k": "5",
+    "motion_history": 500,
+    "motion_var_threshold": 8,
+    "seed_dilate": 3,
+    "skin_close": 1,
+    "join_k": 5,
     "outline_sigma": "3",
-    "min_area": "600.0"
+    "min_area": 600.0
   },
   "model": {
     "enabled": true,
@@ -123,8 +185,6 @@
     "swipe_dominance": 1.6,
     "wave_min_reversals": 3,
     "wave_min_amp": 0.45,
-    "circle_min_points": 12,
-    "circle_min_sweep_rad": 4.4,
     "push_pull_scale_delta": 0.32,
     "dynamic_cooldown_s": 0.45,
     "pinch_close_ratio": 0.42,
@@ -147,7 +207,6 @@
       "swipe_up": "scroll_up",
       "swipe_down": "scroll_down",
       "wave": "none",
-      "circle": "none",
       "push": "none",
       "pull": "none",
       "pinch_drag": "drag",

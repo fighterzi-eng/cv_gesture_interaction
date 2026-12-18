@@ -174,8 +174,13 @@ class ActionDispatcher:
         raw = (key or "").strip()
         return self.KEY_MAP.get(raw.lower(), raw.lower())
 
+    DESKTOP_NAV_ACTIONS = ("move_mouse", "left_click", "right_click")
+
     def mapping_for_mode(self, gesture: str, mode: str = "system_actions") -> Optional[dict]:
         if mode == "video_player":
+            sys_item = self.mapping_for(gesture)
+            if sys_item and sys_item.get("action") in self.DESKTOP_NAV_ACTIONS:
+                return sys_item
             return next(
                 (item for item in self.params.get("video_player", [])
                  if item.get("gesture") == gesture),
@@ -191,6 +196,9 @@ class ActionDispatcher:
 
     def describe_mode(self, gesture: str, mode: str = "system_actions") -> str:
         if mode == "video_player":
+            sys_item = self.mapping_for(gesture)
+            if sys_item and sys_item.get("action") in self.DESKTOP_NAV_ACTIONS:
+                return self.describe(gesture)
             item = self.mapping_for_mode(gesture, mode)
             if not item:
                 return "No video shortcut"
@@ -204,6 +212,9 @@ class ActionDispatcher:
 
     def dispatch_mode(self, gesture: str, mode: str = "system_actions") -> bool:
         if mode == "video_player":
+            sys_item = self.mapping_for(gesture)
+            if sys_item and sys_item.get("action") in self.DESKTOP_NAV_ACTIONS:
+                return self.dispatch(gesture)
             item = self.mapping_for_mode(gesture, mode)
             if not item:
                 return False

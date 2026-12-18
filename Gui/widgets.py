@@ -303,7 +303,7 @@ def gesture_pixmap(gid: str, size: int) -> QPixmap:
             p.setBrush(fill)
             p.drawPath(th)
 
-        elif gid in ("swipe_left", "swipe_right", "swipe_up", "swipe_down", "wave", "circle", "push", "pull"):
+        elif gid in ("swipe_left", "swipe_right", "swipe_up", "swipe_down", "wave", "push", "pull"):
             p.setPen(QPen(fill, 8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             p.setBrush(Qt.NoBrush)
             if gid == "swipe_left":
@@ -328,10 +328,6 @@ def gesture_pixmap(gid: str, size: int) -> QPixmap:
                 wave_p.cubicTo(28, 25, 42, 25, 50, 50)
                 wave_p.cubicTo(58, 75, 72, 75, 85, 45)
                 p.drawPath(wave_p)
-            elif gid == "circle":
-                p.drawArc(QRectF(20, 20, 60, 60), 30 * 16, 290 * 16)
-                p.drawLine(72, 30, 80, 44)
-                p.drawLine(72, 30, 58, 34)
             elif gid == "push":
                 p.drawEllipse(QRectF(26, 26, 48, 48))
                 p.drawEllipse(QRectF(42, 42, 16, 16))

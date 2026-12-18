@@ -11,7 +11,7 @@ GESTURES = [
     "one", "two", "three", "four", "five", "fist",
     "thumbs_up", "thumbs_down", "ok_sign", "pinch", "pinch_zoom", "rock", "call_me",
     "swipe_left", "swipe_right", "swipe_up", "swipe_down",
-    "wave", "circle", "push", "pull",
+    "wave", "push", "pull",
 ]
 GESTURE_NAMES = {
     "one": "One finger", "two": "Two fingers", "three": "Three fingers",
@@ -21,7 +21,7 @@ GESTURE_NAMES = {
     "pinch": "Pinch", "pinch_zoom": "Pinch-to-zoom",
     "swipe_left": "Swipe left", "swipe_right": "Swipe right",
     "swipe_up": "Swipe up", "swipe_down": "Swipe down",
-    "wave": "Wave", "circle": "Circle", "push": "Push", "pull": "Pull",
+    "wave": "Wave", "push": "Push", "pull": "Pull",
 }
 
 DEFAULTS = {

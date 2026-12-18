@@ -40,8 +40,6 @@ DEFAULT_GESTURE_CONFIG: Dict[str, Any] = {
     "swipe_dominance": 1.6,
     "wave_min_reversals": 3,
     "wave_min_amp": 0.45,
-    "circle_min_points": 12,
-    "circle_min_sweep_rad": 4.4,
     "push_pull_scale_delta": 0.32,
     "dynamic_cooldown_s": 0.45,
     # Pinch & Zoom
@@ -66,7 +64,6 @@ DEFAULT_GESTURE_CONFIG: Dict[str, Any] = {
         "swipe_up": "scroll_up",
         "swipe_down": "scroll_down",
         "wave": "none",
-        "circle": "none",
         "push": "none",
         "pull": "none",
         "pinch_drag": "drag",

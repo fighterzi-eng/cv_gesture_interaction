@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QScrollArea,
     QToolButton,
@@ -60,6 +61,7 @@ class UserSettingsDialog(DialogWindow):
 
         self._params = params
         self._toggles = {}
+        self._mode = "system_actions"
 
         self._load_working()
         self._build()
@@ -72,6 +74,12 @@ class UserSettingsDialog(DialogWindow):
             self._params.get(
                 "system_actions",
                 DEFAULTS["system_actions"],
+            )
+        )
+        self._apps = copy.deepcopy(
+            self._params.get(
+                "applications",
+                DEFAULTS["applications"],
             )
         )
 
@@ -119,35 +127,32 @@ class UserSettingsDialog(DialogWindow):
 
             layout.addLayout(row)
 
-        note = QLabel(
+        mode_row = QHBoxLayout()
+        mode_lbl = QLabel("Gesture set")
+        mode_lbl.setObjectName("settingLabel")
+        self._mode_combo = QComboBox()
+        self._mode_combo.setObjectName("cell")
+        self._mode_combo.addItem("System actions", "system_actions")
+        self._mode_combo.addItem("Launch apps (desktop only)", "applications")
+        self._mode_combo.currentIndexChanged.connect(self._on_mode_changed)
+        mode_row.addWidget(mode_lbl, 1)
+        mode_row.addWidget(self._mode_combo, 1)
+        layout.addLayout(mode_row)
+
+        self._note = QLabel(
             "Assign a system function to each gesture. "
             "Mouse movement follows the index-finger tip "
             "while its gesture is active."
         )
 
-        note.setObjectName("note")
-        note.setWordWrap(True)
+        self._note.setObjectName("note")
+        self._note.setWordWrap(True)
 
-        layout.addWidget(note)
+        layout.addWidget(self._note)
 
-        heads = QHBoxLayout()
-
-        for label, width in (
-            ("GESTURE", 210),
-            ("SYSTEM FUNCTION", 1),
-        ):
-            item = QLabel(label)
-            item.setObjectName("colHead")
-
-            if width != 1:
-                item.setFixedWidth(width)
-
-            heads.addWidget(
-                item,
-                0 if width != 1 else 1,
-            )
-
-        layout.addLayout(heads)
+        self._heads = QHBoxLayout()
+        layout.addLayout(self._heads)
+        self._update_heads()
 
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -192,6 +197,44 @@ class UserSettingsDialog(DialogWindow):
 
         layout.addLayout(foot)
 
+    def _on_mode_changed(self):
+        self._mode = self._mode_combo.currentData()
+        if self._mode == "applications":
+            self._note.setText(
+                "Assign an application to launch for each gesture. "
+                "App shortcuts only trigger while you are on the desktop."
+            )
+        else:
+            self._note.setText(
+                "Assign a system function to each gesture. "
+                "Mouse movement follows the index-finger tip "
+                "while its gesture is active."
+            )
+        self._update_heads()
+        self.modeChanged.emit(self._mode)
+        self._rebuild()
+
+    def _update_heads(self):
+        while self._heads.count():
+            item = self._heads.takeAt(0).widget()
+            if item:
+                item.deleteLater()
+
+        cols = (
+            (("GESTURE", 210), ("APPLICATION", 1), ("PATH (OPTIONAL)", 1))
+            if self._mode == "applications"
+            else (("GESTURE", 210), ("SYSTEM FUNCTION", 1))
+        )
+        for label, width in cols:
+            item = QLabel(label)
+            item.setObjectName("colHead")
+            if width != 1:
+                item.setFixedWidth(width)
+            self._heads.addWidget(item, 0 if width != 1 else 1)
+
+    def _current_list(self):
+        return self._apps if self._mode == "applications" else self._actions
+
     def _rebuild(self):
         while self.rv.count():
             item = self.rv.takeAt(0).widget()
@@ -199,13 +242,11 @@ class UserSettingsDialog(DialogWindow):
             if item:
                 item.deleteLater()
 
-        for i in range(len(self._actions)):
+        items = self._current_list()
+        for i in range(len(items)):
             self.rv.addWidget(self._make_row(i))
 
-        used = {
-            item["gesture"]
-            for item in self._actions
-        }
+        used = {item["gesture"] for item in items}
 
         if len(used) < len(GESTURES):
             self.rv.addWidget(self._make_row(None))
@@ -213,11 +254,8 @@ class UserSettingsDialog(DialogWindow):
         self.rv.addStretch()
 
     def _make_row(self, index):
-        item = (
-            self._actions[index]
-            if index is not None
-            else None
-        )
+        items = self._current_list()
+        item = items[index] if index is not None else None
 
         row = QFrame()
         row.setObjectName("row")
@@ -229,10 +267,7 @@ class UserSettingsDialog(DialogWindow):
 
         gesture = GestureCombo(
             item["gesture"] if item else None,
-            lambda: {
-                x["gesture"]
-                for x in self._actions
-            },
+            lambda: {x["gesture"] for x in self._current_list()},
         )
 
         gesture.setFixedSize(196, 38)
@@ -243,31 +278,52 @@ class UserSettingsDialog(DialogWindow):
 
         h.addWidget(gesture)
 
-        action = QComboBox()
-        action.setObjectName("cell")
-
-        for key, label in ACTIONS.items():
-            action.addItem(label, key)
-
-        if item:
-            pos = action.findData(
-                item.get("action", "none")
-            )
-
-            action.setCurrentIndex(max(0, pos))
-
-            action.currentIndexChanged.connect(
-                lambda _, i=index, combo=action:
-                self._actions[i].__setitem__(
-                    "action",
-                    combo.currentData(),
+        if self._mode == "applications":
+            name_edit = QLineEdit(item.get("name", "") if item else "")
+            name_edit.setObjectName("cell")
+            name_edit.setPlaceholderText("App name (e.g. Chrome)")
+            name_edit.setEnabled(item is not None)
+            if item is not None:
+                name_edit.textChanged.connect(
+                    lambda text, i=index: self._apps[i].__setitem__("name", text)
                 )
-            )
+            h.addWidget(name_edit, 1)
 
+            path_edit = QLineEdit(item.get("path", "") if item else "")
+            path_edit.setObjectName("cell")
+            path_edit.setPlaceholderText("Optional path")
+            path_edit.setEnabled(item is not None)
+            if item is not None:
+                path_edit.textChanged.connect(
+                    lambda text, i=index: self._apps[i].__setitem__("path", text)
+                )
+            h.addWidget(path_edit, 1)
         else:
-            action.setEnabled(False)
+            action = QComboBox()
+            action.setObjectName("cell")
 
-        h.addWidget(action, 1)
+            for key, label in ACTIONS.items():
+                action.addItem(label, key)
+
+            if item:
+                pos = action.findData(
+                    item.get("action", "none")
+                )
+
+                action.setCurrentIndex(max(0, pos))
+
+                action.currentIndexChanged.connect(
+                    lambda _, i=index, combo=action:
+                    self._actions[i].__setitem__(
+                        "action",
+                        combo.currentData(),
+                    )
+                )
+
+            else:
+                action.setEnabled(False)
+
+            h.addWidget(action, 1)
 
         if item:
             remove = QToolButton()
@@ -285,20 +341,28 @@ class UserSettingsDialog(DialogWindow):
         return row
 
     def _on_gesture(self, index, gesture):
+        items = self._current_list()
         if index is None:
-            self._actions.append({
-                "gesture": gesture,
-                "action": "none",
-            })
+            if self._mode == "applications":
+                items.append({
+                    "gesture": gesture,
+                    "name": "",
+                    "path": "",
+                })
+            else:
+                items.append({
+                    "gesture": gesture,
+                    "action": "none",
+                })
 
         else:
-            old = self._actions[index]["gesture"]
+            old = items[index]["gesture"]
 
             other = next(
                 (
-                    x for x in self._actions
+                    x for x in items
                     if x["gesture"] == gesture
-                    and x is not self._actions[index]
+                    and x is not items[index]
                 ),
                 None,
             )
@@ -306,12 +370,12 @@ class UserSettingsDialog(DialogWindow):
             if other:
                 other["gesture"] = old
 
-            self._actions[index]["gesture"] = gesture
+            items[index]["gesture"] = gesture
 
         QTimer.singleShot(0, self._rebuild)
 
     def _remove(self, index):
-        del self._actions[index]
+        del self._current_list()[index]
 
         QTimer.singleShot(0, self._rebuild)
 
@@ -320,6 +384,9 @@ class UserSettingsDialog(DialogWindow):
 
         self._params["system_actions"] = copy.deepcopy(
             self._actions
+        )
+        self._params["applications"] = copy.deepcopy(
+            self._apps
         )
 
         save_parameters(self._params)
@@ -334,6 +401,7 @@ class UserSettingsDialog(DialogWindow):
 
         self._general = defaults["general"]
         self._actions = defaults["system_actions"]
+        self._apps = defaults["applications"]
 
         for key, toggle in self._toggles.items():
             toggle.setChecked(self._general[key])

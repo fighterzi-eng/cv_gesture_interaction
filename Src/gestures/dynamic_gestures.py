@@ -11,7 +11,7 @@ from .gesture_history import GestureFrame, GestureHistory
 
 
 class DynamicGestureRecognizer:
-    """Detects swipe, wave, circle, and push/pull from landmark trajectories."""
+    """Detects swipe, wave, and push/pull from landmark trajectories."""
 
     def __init__(self, config: GestureConfig | dict | None = None):
         self.config = config if isinstance(config, GestureConfig) else GestureConfig(config)
@@ -38,7 +38,6 @@ class DynamicGestureRecognizer:
         cooldown = float(self.config.get("dynamic_cooldown_s", 0.45))
         event = (
             self._detect_wave(frames, hand_id)
-            or self._detect_circle(frames, hand_id)
             or self._detect_swipe(frames, hand_id)
             or self._detect_push_pull(frames, hand_id)
         )
@@ -119,34 +118,6 @@ class DynamicGestureRecognizer:
                 hand_id=hand_id,
                 phase="instant",
                 value=float(reversals),
-            )
-        return None
-
-    def _detect_circle(self, frames: List[GestureFrame], hand_id: int) -> Optional[GestureEvent]:
-        min_pts = int(self.config.get("circle_min_points", 12))
-        if len(frames) < min_pts:
-            return None
-
-        mean_palm = max(float(np.mean([f.palm_scale for f in frames])), 1e-4)
-        pts = np.array([f.center for f in frames], dtype=np.float32) / mean_palm
-        centroid = pts.mean(axis=0)
-        rel = pts - centroid
-        radii = np.linalg.norm(rel, axis=1)
-        if float(np.mean(radii)) < 0.35 or float(np.min(radii)) < 0.12:
-            return None
-
-        angles = np.unwrap(np.arctan2(rel[:, 1], rel[:, 0]))
-        sweep = float(abs(angles[-1] - angles[0]))
-        min_sweep = float(self.config.get("circle_min_sweep_rad", 4.4))
-        if sweep >= min_sweep:
-            direction = "cw" if (angles[-1] - angles[0]) > 0 else "ccw"
-            return GestureEvent(
-                name="circle",
-                confidence=min(1.0, frames[-1].score),
-                hand_id=hand_id,
-                phase="instant",
-                value=sweep,
-                metadata={"direction": direction},
             )
         return None
 

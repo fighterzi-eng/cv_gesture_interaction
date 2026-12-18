@@ -263,11 +263,33 @@ class GesturePipeline:
             if self._stable_count >= required:
                 if self._last_dispatched is not None and self._last_dispatched != gesture:
                     self._last_dispatched = None
-                result.action_text = self.dispatcher.describe_mode(gesture, active_mode)
-                mapping = self.dispatcher.mapping_for_mode(gesture, active_mode) or {}
+                effective_mode = active_mode
+                result.action_text = self.dispatcher.describe_mode(gesture, effective_mode)
+                mapping = self.dispatcher.mapping_for_mode(gesture, effective_mode) or {}
                 action = mapping.get("action")
 
-                if active_mode == "system_actions" and action == "move_mouse":
+                if effective_mode == "applications" and not self.mode_detector.is_desktop_active(now=now):
+                    self.dispatcher.reset_cursor()
+                    result.action_text = "Desktop only"
+                elif (
+                    effective_mode == "system_actions"
+                    and (not mapping or action == "none")
+                    and self.mode_detector.is_desktop_active(now=now)
+                    and self.dispatcher.mapping_for_mode(gesture, "applications") is not None
+                ):
+                    effective_mode = "applications"
+                    result.action_text = self.dispatcher.describe_mode(gesture, effective_mode)
+                    mapping = self.dispatcher.mapping_for_mode(gesture, effective_mode) or {}
+                    action = mapping.get("action")
+                    elapsed = now - self._gesture_since
+                    if self._last_dispatched != gesture:
+                        if elapsed < hold_seconds:
+                            result.pending_gesture = gesture
+                            result.confirm_progress = min(1.0, elapsed / max(hold_seconds, 1e-6))
+                            result.confirm_remaining = max(0.0, hold_seconds - elapsed)
+                        elif self.dispatcher.dispatch_mode(gesture, effective_mode):
+                            self._last_dispatched = gesture
+                elif effective_mode in ("system_actions", "video_player") and action == "move_mouse":
                     self.dispatcher.move_cursor(
                         hand,
                         (frame.shape[1], frame.shape[0]),
@@ -275,8 +297,8 @@ class GesturePipeline:
                 else:
                     self.dispatcher.reset_cursor()
                     is_repeat = (
-                        (active_mode == "system_actions" and action in ("scroll_up", "scroll_down", "volume_up", "volume_down"))
-                        or (active_mode == "video_player" and mapping.get("key") in ("↑", "↓", "up", "down"))
+                        (effective_mode == "system_actions" and action in ("scroll_up", "scroll_down", "volume_up", "volume_down"))
+                        or (effective_mode == "video_player" and mapping.get("key") in ("↑", "↓", "up", "down"))
                     )
                     if is_repeat:
                         elapsed = now - self._gesture_since
@@ -285,7 +307,7 @@ class GesturePipeline:
                             result.confirm_progress = min(1.0, elapsed / max(hold_seconds, 1e-6))
                             result.confirm_remaining = max(0.0, hold_seconds - elapsed)
                         elif (now - self._last_scroll_time) >= scroll_interval:
-                            if self.dispatcher.dispatch_mode(gesture, active_mode):
+                            if self.dispatcher.dispatch_mode(gesture, effective_mode):
                                 self._last_scroll_time = now
                     elif mapping and action != "none" and self._last_dispatched != gesture:
                         elapsed = now - self._gesture_since
@@ -294,7 +316,7 @@ class GesturePipeline:
                             result.confirm_progress = min(1.0, elapsed / max(hold_seconds, 1e-6))
                             result.confirm_remaining = max(0.0, hold_seconds - elapsed)
                         else:
-                            if self.dispatcher.dispatch_mode(gesture, active_mode):
+                            if self.dispatcher.dispatch_mode(gesture, effective_mode):
                                 self._last_dispatched = gesture
 
         except Exception as exc:
