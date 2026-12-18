@@ -14,7 +14,7 @@ Linux:    use an X11 session ("Ubuntu on Xorg"), then:
 
 Run `python action_dispatcher.py` to print a diagnostic report for your machine.
 """
-
+#everything works fine and its mostly independant dont touch again
 from __future__ import annotations
 
 import os

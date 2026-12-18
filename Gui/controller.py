@@ -279,6 +279,7 @@ class GestureGui(QObject):
             if cap is not None:
                 cap.release()
 
+
     def _vision_loop(self):
         b = self._backend
         stop_event = b["stop_event"]
@@ -290,13 +291,16 @@ class GestureGui(QObject):
             while not stop_event.is_set():
                 if not frame_event.wait(timeout=0.1):
                     continue
+
                 frame_event.clear()
+
                 if stop_event.is_set():
                     break
 
                 with b["frame_lock"]:
                     frame = b["latest_frame"]
                     b["latest_frame"] = None
+
                 if frame is None:
                     continue
 
@@ -315,6 +319,7 @@ class GestureGui(QObject):
                         self._statusReady.emit(f"Config error: {exc}")
 
                 pipeline = b["pipeline"]
+
                 if pipeline is None:
                     continue
 
@@ -331,53 +336,106 @@ class GestureGui(QObject):
                 fps = 0.9 * fps + 0.1 / max(now - last_t, 1e-3)
                 last_t = now
 
-                obs = result.observation
-                frame_img = b["to_img"](frame) if (prev_vis or dev_vis) else None
+            # Safely retrieve observation.
+                obs = getattr(result, "observation", None)
+
+            # Frame preview.
+                frame_img = None
+                if prev_vis or dev_vis:
+                    try:
+                        frame_img = b["to_img"](frame)
+                    except Exception as exc:
+                        print(f"[GUI] Frame conversion error: {exc}")
+
+            # Safely retrieve observation masks.
                 masks = None
                 if dev_vis and obs is not None:
-                    masks = (
-                        b["to_gray"](obs.skin),
-                        b["to_gray"](obs.seed),
-                        b["to_gray"](obs.mask),
-                    )
+                    try:
+                        skin = getattr(obs, "skin", None)
+                        seed = getattr(obs, "seed", None)
+                        mask = getattr(obs, "mask", None)
 
+                        if skin is not None and seed is not None and mask is not None:
+                            masks = (
+                            b["to_gray"](skin),
+                            b["to_gray"](seed),
+                            b["to_gray"](mask),
+                        )
+                    except Exception as exc:
+                        print(f"[GUI] Mask conversion error: {exc}")
+
+            # Safely retrieve visualization geometry.
                 shapes = None
-                if (prev_vis or dev_vis) and obs is not None and (obs.contours or obs.lines or obs.points):
-                    shapes = (obs.contours, obs.lines, obs.points)
 
-                hand = result.hand
+                if (prev_vis or dev_vis) and obs is not None:
+                    try:
+                        contours = getattr(obs, "contours", None) or []
+                        lines = getattr(obs, "lines", None) or []
+                        points = getattr(obs, "points", None) or []
+
+                        if contours or lines or points:
+                            shapes = (contours, lines, points)
+
+                    except Exception as exc:
+                        print(f"[GUI] Shape extraction error: {exc}")
+
+            # Hand detection.
+                hand = getattr(result, "hand", None)
+
+                detection = None
                 if hand is not None:
-                    h_label = {"Left": "Right", "Right": "Left"}.get(hand.handedness, hand.handedness)
-                    detection = (hand.bbox(), hand.xy(), hand.score, h_label)
-                else:
-                    detection = None
+                    try:
+                        detection = (
+                        hand.bbox(),
+                        hand.xy(),
+                        hand.score,
+                        hand.handedness,
+                    )
+                    except Exception as exc:
+                        print(f"[GUI] Detection extraction error: {exc}")
 
+            # Status information.
                 status = ""
-                if dev_vis:
-                    status = obs.describe() if obs is not None else "Classic detector disabled"
-                    if result.error:
-                        status += f" | model: {result.error}"
-                    else:
-                        status += " | model active" if result.gate_active else " | model gated"
-                    if result.gesture:
-                        status += f" | gesture: {result.gesture}"
 
+                if dev_vis:
+                    if obs is not None:
+                        try:
+                            status = obs.describe()
+                        except Exception:
+                            status = "Observation available"
+                    else:
+                        status = "No observation"
+
+                    error = getattr(result, "error", None)
+                    gate_active = getattr(result, "gate_active", False)
+
+                    if error:
+                        status += f" | model: {error}"
+                    else:
+                        status += " | model active" if gate_active else " | model gated"
+
+                    gesture = getattr(result, "gesture", None)
+                    if gesture:
+                        status += f" | gesture: {gesture}"
+
+            # Emit a complete, GUI-safe payload.
                 self._frameReady.emit({
-                    "frame_img": frame_img,
-                    "masks": masks,
-                    "shapes": shapes,
-                    "detection": detection,
-                    "fps": fps,
-                    "status": status,
-                    "gesture": result.gesture,
-                    "pending_gesture": result.pending_gesture,
-                    "action_text": result.action_text,
-                    "confirm_remaining": result.confirm_remaining,
-                    "active_mode": result.active_mode,
-                })
+                "frame_img": frame_img,
+                "masks": masks,
+                "shapes": shapes,
+                "detection": detection,
+                "fps": fps,
+                "status": status,
+                "gesture": getattr(result, "gesture", None),
+                "pending_gesture": getattr(result, "pending_gesture", None),
+                "action_text": getattr(result, "action_text", None),
+                "confirm_remaining": getattr(result, "confirm_remaining", 0.0),
+            })
+
         finally:
             if b["pipeline"] is not None:
                 b["pipeline"].close()
+
 
     def stop_backend(self):
         if not self._backend:
