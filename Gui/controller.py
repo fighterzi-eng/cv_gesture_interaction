@@ -346,7 +346,11 @@ class GestureGui(QObject):
                     shapes = (obs.contours, obs.lines, obs.points)
 
                 hand = result.hand
-                detection = (hand.bbox(), hand.xy(), hand.score, hand.handedness) if hand is not None else None
+                if hand is not None:
+                    h_label = {"Left": "Right", "Right": "Left"}.get(hand.handedness, hand.handedness)
+                    detection = (hand.bbox(), hand.xy(), hand.score, h_label)
+                else:
+                    detection = None
 
                 status = ""
                 if dev_vis:
