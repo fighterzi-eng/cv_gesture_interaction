@@ -16,7 +16,8 @@ class TestVideoModeAndAppShortcuts(unittest.TestCase):
     def test_video_player_title_matching(self):
         self.assertTrue(is_video_player_title("Lecture 04 - VLC media player", "VLC"))
         self.assertTrue(is_video_player_title("YouTube - Google Chrome", "Google Chrome"))
-        self.assertTrue(is_video_player_title("Stranger Things - Netflix", "Safari"))
+        self.assertFalse(is_video_player_title("Stranger Things - Netflix", "Safari"))
+        self.assertFalse(is_video_player_title("Live stream - Twitch", "Chrome"))
         self.assertTrue(is_video_player_title("", "IINA"))
         self.assertFalse(is_video_player_title("main.py - Visual Studio Code", "Code"))
         self.assertFalse(is_video_player_title("", "Finder"))
@@ -36,14 +37,25 @@ class TestVideoModeAndAppShortcuts(unittest.TestCase):
         self.assertEqual(len(calls), 2)
 
     def test_params_include_katkoot_modes(self):
-        params = load_parameters()
+        params = load_parameters(os.devnull)
         self.assertIn("applications", params)
         self.assertIn("video_player", params)
-        self.assertTrue(params["general"]["auto_video_mode"])
+        self.assertFalse(params["general"]["auto_video_mode"])
         self.assertEqual(params["general"]["active_mode"], "system_actions")
+        self.assertEqual(params["model"]["action_hold_seconds"], 2.0)
+        self.assertEqual(params["model"]["applications_hold_seconds"], 3.0)
+        self.assertEqual(params["model"]["video_player_hold_seconds"], 3.0)
+        self.assertEqual(params["model"]["mode_switch_hold_seconds"], 3.0)
+        self.assertNotIn("move_mouse_gesture", params["general"])      # not a permanent all-modes gesture
+        self.assertEqual(params["general"]["mode_switch_gesture"], "thumbs_up")
+        for mode in ("system_actions", "applications", "video_player"):
+            expected = ["two", "three", "four", "five", "fist"]
+            if mode == "system_actions":          # mouse movement lives in General mode only
+                expected = ["one"] + expected
+            self.assertEqual([item["gesture"] for item in params[mode]], expected)
 
     def test_dispatcher_video_player_keys(self):
-        params = load_parameters()
+        params = load_parameters(os.devnull)
         disp = ActionDispatcher(params)
         pressed = []
 
@@ -53,31 +65,46 @@ class TestVideoModeAndAppShortcuts(unittest.TestCase):
 
         disp._pyautogui = StubPG()
         self.assertTrue(disp.dispatch_mode("five", "video_player"))
-        self.assertTrue(disp.dispatch_mode("one", "video_player"))
-        self.assertTrue(disp.dispatch_mode("two", "video_player"))
+        self.assertTrue(disp.dispatch_mode("four", "video_player"))
         self.assertTrue(disp.dispatch_mode("fist", "video_player"))
-        self.assertEqual(pressed, ["space", "right", "left", "f"])
+        self.assertEqual(pressed, ["space", "down", "f"])
+
+    def test_dispatcher_video_player_modifier_shortcut(self):
+        params = load_parameters(os.devnull)
+        next(item for item in params["video_player"] if item["gesture"] == "fist")[
+            "key"
+        ] = "Ctrl+F"
+        disp = ActionDispatcher(params)
+        shortcuts = []
+
+        class StubPG:
+            def hotkey(self, *keys):
+                shortcuts.append(keys)
+
+        disp._pyautogui = StubPG()
+        self.assertTrue(disp.dispatch_mode("fist", "video_player"))
+        self.assertEqual(shortcuts, [("ctrl", "f")])
 
     @patch("Src.action_dispatcher.subprocess.Popen")
     def test_dispatcher_applications_launch(self, mock_popen):
-        params = load_parameters()
+        params = load_parameters(os.devnull)
         disp = ActionDispatcher(params)
         with patch("Src.action_dispatcher.sys.platform", "darwin"):
             ok = disp.dispatch_mode("five", "applications")
             self.assertTrue(ok)
             mock_popen.assert_called_once_with(["open", "-a", "Chrome"])
 
-    def test_pipeline_auto_switches_to_video_player_mode(self):
-        params = load_parameters()
+    def test_pipeline_uses_selected_mode_without_video_auto_detection(self):
+        params = load_parameters(os.devnull)
         params["model"]["gate_enabled"] = False
         params["model"]["gesture_stable_frames"] = 1
         params["model"]["action_hold_seconds"] = 0.0
+        params["model"]["video_player_hold_seconds"] = 0.0
 
-        pipe = GesturePipeline(params)
-        active_flag = {"video": True}
+        pipe = GesturePipeline(params, async_actions=False)
         pipe.mode_detector = VideoModeDetector(
             poll_interval=0.1,
-            window_fn=lambda: ("VLC", "clip.mp4") if active_flag["video"] else ("Code", "main.py"),
+            window_fn=lambda: ("VLC", "clip.mp4"),
         )
 
         dispatched = []
@@ -95,18 +122,114 @@ class TestVideoModeAndAppShortcuts(unittest.TestCase):
         pipe.history.push = lambda *a, **k: None
         pipe.pinch.update = lambda *a, **k: None
         pipe.zoom.update = lambda *a, **k: None
-        pipe.interactions.handle_drag = lambda *a, **k: None
         pipe.dynamic.recognize = lambda *a, **k: None
 
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
         r1 = pipe.process(frame, now=1.0)
-        self.assertEqual(r1.active_mode, "video_player")
-        self.assertEqual(dispatched, [("five", "video_player")])
+        self.assertEqual(r1.active_mode, "system_actions")
+        self.assertTrue(r1.video_suggestion)
+        self.assertEqual(dispatched, [("five", "system_actions")])
 
-        active_flag["video"] = False
+        params["general"]["active_mode"] = "video_player"
+        pipe.params["general"]["active_mode"] = "video_player"
         r2 = pipe.process(frame, now=1.5)
-        self.assertEqual(r2.active_mode, "system_actions")
-        self.assertEqual(dispatched[-1], ("five", "system_actions"))
+        self.assertEqual(r2.active_mode, "video_player")
+        self.assertFalse(r2.mode_switched)
+        self.assertEqual(dispatched[-1], ("five", "video_player"))
+
+    def test_reserved_gesture_cycles_modes_after_3s_hold(self):
+        params = load_parameters(os.devnull)
+        params["model"]["gate_enabled"] = False
+        params["model"]["gesture_stable_frames"] = 2
+        params["model"]["mode_switch_hold_seconds"] = 3.0
+        pipe = GesturePipeline(params, async_actions=False)
+        pipe.mode_detector = VideoModeDetector(
+            poll_interval=0.1,
+            window_fn=lambda: ("Code", "main.py"),
+        )
+
+        class StubTracker:
+            def process_all(self, frame, timestamp_ms=None):
+                return ["thumbs_up"]
+
+            def close(self):
+                pass
+
+        pipe.tracker = StubTracker()
+        pipe.classifier.classify = lambda hand: hand
+        pipe.history.push = lambda *a, **k: None
+        pipe.pinch.update = lambda *a, **k: None
+        pipe.zoom.update = lambda *a, **k: None
+        pipe.dynamic.recognize = lambda *a, **k: None
+        frame = np.zeros((100, 100, 3), dtype=np.uint8)
+
+        first = pipe.process(frame, now=1.0)
+        pending = pipe.process(frame, now=2.5)
+        switched = pipe.process(frame, now=4.0)
+        next_pending = pipe.process(frame, now=5.5)
+        switched_again = pipe.process(frame, now=7.0)
+
+        self.assertFalse(first.mode_switched)
+        self.assertFalse(pending.mode_switched)
+        self.assertEqual(pending.pending_gesture, "thumbs_up")
+        self.assertEqual(pending.confirm_total, 3.0)
+        self.assertAlmostEqual(pending.confirm_remaining, 1.5)
+        self.assertTrue(switched.mode_switched)
+        self.assertEqual(switched.active_mode, "applications")
+        self.assertFalse(next_pending.mode_switched)
+        self.assertEqual(next_pending.pending_gesture, "thumbs_up")
+        self.assertAlmostEqual(next_pending.confirm_remaining, 1.5)
+        self.assertTrue(switched_again.mode_switched)
+        self.assertEqual(switched_again.active_mode, "video_player")
+
+    def test_switch_gesture_rejects_used_gestures(self):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from Gui.user_settings import UserSettingsDialog
+
+        QApplication.instance() or QApplication([])
+        params = load_parameters(os.devnull)
+        dlg = UserSettingsDialog(params)
+        dlg._change_switch_gesture("two")  # already used
+        self.assertEqual(dlg._switch_gesture, "thumbs_up")
+        dlg._change_switch_gesture("rock")  # unused
+        self.assertEqual(dlg._switch_gesture, "rock")
+        self.assertFalse(hasattr(dlg, "_move_gesture"))
+
+    def test_general_mode_does_not_fall_back_to_app_shortcuts(self):
+        params = load_parameters(os.devnull)
+        params["model"]["gate_enabled"] = False
+        params["model"]["gesture_stable_frames"] = 1
+        params["model"]["action_hold_seconds"] = 0.0
+        params["system_actions"] = [{"gesture": "fist", "action": "none"}]
+        params["applications"] = [{"gesture": "fist", "name": "Browser", "path": ""}]
+
+        pipe = GesturePipeline(params, async_actions=False)
+        pipe.mode_detector = VideoModeDetector(
+            poll_interval=0.1,
+            window_fn=lambda: ("Desktop", ""),
+        )
+        dispatched = []
+        pipe.dispatcher.dispatch_mode = lambda g, m: dispatched.append((g, m)) or True
+
+        class StubTracker:
+            def process_all(self, frame, timestamp_ms=None):
+                return ["fist"]
+
+            def close(self):
+                pass
+
+        pipe.tracker = StubTracker()
+        pipe.classifier.classify = lambda hand: "fist"
+        pipe.history.push = lambda *a, **k: None
+        pipe.pinch.update = lambda *a, **k: None
+        pipe.zoom.update = lambda *a, **k: None
+        pipe.dynamic.recognize = lambda *a, **k: None
+
+        result = pipe.process(np.zeros((100, 100, 3), dtype=np.uint8), now=1.0)
+
+        self.assertEqual(result.active_mode, "system_actions")
+        self.assertEqual(dispatched, [])
 
 
 if __name__ == "__main__":

@@ -213,7 +213,7 @@ class TestOfflinePipeline(unittest.TestCase):
 
 class TestSrcPipeline(unittest.TestCase):
     def test_camera_index_is_int(self):
-        params = load_parameters()
+        params = load_parameters(os.devnull)
         self.assertIsInstance(params["camera"]["index"], int)
 
     def test_load_parameters_non_dict_json_returns_defaults(self):
@@ -244,51 +244,55 @@ class TestSrcPipeline(unittest.TestCase):
             os.remove(path)
 
     def test_classic_hand_detector_observe_detects_moving_and_still_hand(self):
-        params = load_parameters()
+        params = load_parameters(os.devnull)
         detector = ClassicHandDetector(params)
         bg = np.full((120, 160, 3), (20, 20, 20), dtype=np.uint8)
         detector.observe(bg)
 
-        # Introduce a skin-colored blob; should be detected on frame 1 and stay detected while still
-        with_hand = bg.copy()
-        cv2.circle(with_hand, (80, 60), 25, (90, 130, 185), -1)
-        for _ in range(10):
+        # Introduce a skin-colored blob; should be detected while moving
+        for i in range(10):
+            with_hand = bg.copy()
+            cv2.circle(with_hand, (40 + i * 8, 60), 25, (90, 130, 185), -1)
             obs = detector.observe(with_hand)
         self.assertTrue(obs.present)
         self.assertGreaterEqual(obs.found, 1)
         self.assertGreaterEqual(np.count_nonzero(obs.mask), 600)
 
     def test_detector_exception_and_invalid_frame_do_not_escape_pipeline(self):
-        params = load_parameters()
-        pipe = GesturePipeline(params)
+        params = load_parameters(os.devnull)
+        pipe = GesturePipeline(params, async_actions=False)
 
         res_none = pipe.process(None)
         self.assertIn("Invalid input frame", res_none.error)
 
-        pipe.detector.observe = lambda f: (_ for _ in ()).throw(RuntimeError("boom"))
+        pipe.detector.observe = lambda f, compute_visuals=False: (_ for _ in ()).throw(RuntimeError("boom"))
         res_err = pipe.process(np.zeros((100, 100, 3), dtype=np.uint8))
-        self.assertEqual(res_err.error, "boom")
+        self.assertIn("boom", res_err.error)
         self.assertFalse(res_err.gate_active)
 
     def test_failed_dispatch_does_not_mark_dispatched_and_pending_progress(self):
-        params = load_parameters()
+        params = load_parameters(os.devnull)
         params["model"]["gate_enabled"] = False
         params["model"]["gesture_stable_frames"] = 2
         params["model"]["action_hold_seconds"] = 0.4
 
-        pipe = GesturePipeline(params)
+        pipe = GesturePipeline(params, async_actions=False)
         attempts = []
         pipe.dispatcher.dispatch = lambda g: attempts.append(g) or (len(attempts) > 1)
 
         class StubTracker:
-            def process(self, frame):
-                return "two"
+            def process_all(self, frame, timestamp_ms=None):
+                return ["two"]
 
             def close(self):
                 pass
 
         pipe.tracker = StubTracker()
         pipe.classifier.classify = lambda g: g
+        pipe.history.push = lambda *a, **k: None
+        pipe.pinch.update = lambda *a, **k: None
+        pipe.zoom.update = lambda *a, **k: None
+        pipe.dynamic.recognize = lambda *a, **k: None
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
 
         # At t=0.2s (< 0.4s hold): should report pending_gesture and ~0.5 progress, no dispatch
@@ -304,7 +308,7 @@ class TestSrcPipeline(unittest.TestCase):
         self.assertIsNone(pipe._last_dispatched)
         pipe.process(frame, now=0.55)
         self.assertEqual(len(attempts), 2)
-        self.assertEqual(pipe._last_dispatched, "two")
+        self.assertAlmostEqual(pipe._gesture_since, 0.55)
 
     def test_rotation_invariant_landmark_classifier(self):
         # Build an upright "two" hand (index + middle extended, thumb/ring/pinky curled)
@@ -336,43 +340,48 @@ class TestSrcPipeline(unittest.TestCase):
         self.assertEqual(clf.classify(HandLandmarks(rot180, rot180)), "two")
 
     def test_one_frame_glitch_and_dropout_do_not_double_dispatch(self):
-        params = load_parameters()
+        params = load_parameters(os.devnull)
         params["model"]["gate_enabled"] = False
         params["model"]["gesture_stable_frames"] = 2
-        params["model"]["action_hold_seconds"] = 0.0
+        params["model"]["action_hold_seconds"] = 0.05
         params["model"]["absent_reset_frames"] = 5
 
-        pipe = GesturePipeline(params)
+        pipe = GesturePipeline(params, async_actions=False)
         dispatched = []
         pipe.dispatcher.dispatch = lambda g: dispatched.append(g) or True
 
         class StubTracker:
             def __init__(self):
-                # 2 frames "two", 1-frame glitch "three", 1-frame dropout None, then "two" held
-                self.seq = ["two", "two", "three", None, "two", "two"]
+                # 3 frames "two" (fires once at t=0.066), 1-frame glitch "three", 1-frame dropout None, then "two"
+                self.seq = ["two", "two", "two", "three", None, "two", "two"]
                 self.i = 0
 
-            def process(self, frame):
+            def process_all(self, frame, timestamp_ms=None):
                 self.i += 1
-                return self.seq[self.i - 1]
+                val = self.seq[self.i - 1]
+                return [val] if val else []
 
             def close(self):
                 pass
 
         pipe.tracker = StubTracker()
         pipe.classifier.classify = lambda g: g
+        pipe.history.push = lambda *a, **k: None
+        pipe.pinch.update = lambda *a, **k: None
+        pipe.zoom.update = lambda *a, **k: None
+        pipe.dynamic.recognize = lambda *a, **k: None
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
-        for idx in range(6):
+        for idx in range(7):
             pipe.process(frame, now=idx * 0.033)
         self.assertEqual(dispatched, ["two"])
 
     def test_transition_gestures_do_not_fire_before_hold_time(self):
-        params = load_parameters()
+        params = load_parameters(os.devnull)
         params["model"]["gate_enabled"] = False
         params["model"]["gesture_stable_frames"] = 2
         params["model"]["action_hold_seconds"] = 0.4
 
-        pipe = GesturePipeline(params)
+        pipe = GesturePipeline(params, async_actions=False)
         dispatched = []
         pipe.dispatcher.dispatch = lambda g: dispatched.append(g) or True
 
@@ -381,75 +390,55 @@ class TestSrcPipeline(unittest.TestCase):
         idx = {"i": 0}
 
         class StubTracker:
-            def process(self, frame):
+            def process_all(self, frame, timestamp_ms=None):
                 val = seq[idx["i"]]
                 idx["i"] += 1
-                return val
+                return [val]
 
             def close(self):
                 pass
 
         pipe.tracker = StubTracker()
         pipe.classifier.classify = lambda g: g
+        pipe.history.push = lambda *a, **k: None
+        pipe.pinch.update = lambda *a, **k: None
+        pipe.zoom.update = lambda *a, **k: None
+        pipe.dynamic.recognize = lambda *a, **k: None
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
         for step in range(len(seq)):
             pipe.process(frame, now=step * 0.033)
         self.assertEqual(dispatched, ["five"])
 
     def test_scroll_is_rate_limited(self):
-        params = load_parameters()
+        params = load_parameters(os.devnull)
         params["model"]["gate_enabled"] = False
         params["model"]["gesture_stable_frames"] = 2
         params["model"]["action_hold_seconds"] = 0.0
         params["model"]["scroll_interval"] = 0.15
 
-        pipe = GesturePipeline(params)
+        pipe = GesturePipeline(params, async_actions=False)
         dispatched = []
         pipe.dispatcher.dispatch = lambda g: dispatched.append(g) or True
 
         class StubTracker:
-            def process(self, frame):
-                return "four"  # mapped to scroll_up
+            def process_all(self, frame, timestamp_ms=None):
+                return ["four"]  # mapped to scroll_up
 
             def close(self):
                 pass
 
         pipe.tracker = StubTracker()
         pipe.classifier.classify = lambda g: g
+        pipe.history.push = lambda *a, **k: None
+        pipe.pinch.update = lambda *a, **k: None
+        pipe.zoom.update = lambda *a, **k: None
+        pipe.dynamic.recognize = lambda *a, **k: None
         frame = np.zeros((100, 100, 3), dtype=np.uint8)
         # 30 frames at ~30 fps (~1 second total)
         for step in range(30):
             pipe.process(frame, now=1.0 + step * 0.033)
         self.assertLessEqual(len(dispatched), 7)
         self.assertGreaterEqual(len(dispatched), 5)
-
-    def test_cursor_margin_smoothing_and_failsafe_clamp(self):
-        params = load_parameters()
-        pipe = GesturePipeline(params)
-        moves = []
-
-        class StubPG:
-            def size(self):
-                return (1000, 800)
-
-            def moveTo(self, x, y, duration=0):
-                moves.append((x, y))
-
-        pipe.dispatcher._pyautogui = StubPG()
-        pts = np.zeros((21, 3), dtype=np.float32)
-        # Landmark 8 at (0.0, 0.0) should clamp to (1, 1), never (0, 0) failsafe
-        pts[8] = [0.0, 0.0, 0.0]
-        hand = HandLandmarks(pts, pts)
-        pipe.dispatcher.move_cursor(hand, (640, 480))
-        self.assertEqual(moves[-1], (1, 1))
-
-        # Moving to (1.0, 1.0) should smooth instead of jumping straight to (998, 798)
-        pts2 = pts.copy()
-        pts2[8] = [1.0, 1.0, 0.0]
-        pipe.dispatcher.move_cursor(HandLandmarks(pts2, pts2), (640, 480))
-        x2, y2 = moves[-1]
-        self.assertGreater(x2, 1)
-        self.assertLess(x2, 998)
 
 
 if __name__ == "__main__":

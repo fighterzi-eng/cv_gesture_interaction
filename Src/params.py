@@ -13,6 +13,13 @@ GESTURES = [
     "swipe_left", "swipe_right", "swipe_up", "swipe_down",
     "wave", "push", "pull",
 ]
+INITIAL_GESTURES = (
+    "one", "two", "three", "four", "five", "fist", "thumbs_up",
+)
+SWITCH_GESTURES = (
+    "one", "two", "three", "four", "five", "fist",
+    "thumbs_up", "thumbs_down", "ok_sign", "rock", "call_me",
+)
 GESTURE_NAMES = {
     "one": "One finger", "two": "Two fingers", "three": "Three fingers",
     "four": "Four fingers", "five": "Five fingers", "fist": "Closed palm",
@@ -30,27 +37,33 @@ DEFAULTS = {
         "hide_camera": False,
         "lock_windows": False,
         "show_gesture_map": True,
-        "auto_video_mode": True,
+        "auto_video_mode": False,
         "active_mode": "system_actions",
+        "mode_switch_gesture": "thumbs_up",
         "screenshot_dir": "screenshots",
+        "volume_step": 5,
+        "zoom_modifier": "ctrl",
+    },
+    # Mouse movement (General mode only)
+    "input": {
+        "cursor_margin": 0.12,
+        "cursor_smoothing": 0.35,
     },
     "windows": {"hud_pos": None, "camera_pos": None, "map_pos": None},
     # Applications mode (from katkoot branch): gesture -> open program
     "applications": [
-        {"gesture": "five",  "name": "Chrome",         "path": ""},
         {"gesture": "two",   "name": "Telegram",       "path": ""},
-        {"gesture": "one",   "name": "Discord",        "path": ""},
-        {"gesture": "fist",  "name": "Microsoft Edge", "path": ""},
         {"gesture": "three", "name": "Steam",          "path": ""},
         {"gesture": "four",  "name": "Firefox",        "path": ""},
+        {"gesture": "five",  "name": "Chrome",         "path": ""},
+        {"gesture": "fist",  "name": "Microsoft Edge", "path": ""},
     ],
     # Video player mode (from katkoot branch): gesture -> key shortcut
     "video_player": [
-        {"gesture": "five",  "key": "Space", "action": "Play / Pause"},
-        {"gesture": "one",   "key": "→",     "action": "Seek forward 10s"},
         {"gesture": "two",   "key": "←",     "action": "Seek back 10s"},
         {"gesture": "three", "key": "↑",     "action": "Volume up"},
         {"gesture": "four",  "key": "↓",     "action": "Volume down"},
+        {"gesture": "five",  "key": "Space", "action": "Play / Pause"},
         {"gesture": "fist",  "key": "F",     "action": "Fullscreen"},
     ],
     "system_actions": [
@@ -60,10 +73,6 @@ DEFAULTS = {
         {"gesture": "four", "action": "scroll_up"},
         {"gesture": "five", "action": "take_screenshot"},
         {"gesture": "fist", "action": "none"},
-        {"gesture": "thumbs_up", "action": "volume_up"},
-        {"gesture": "thumbs_down", "action": "volume_down"},
-        {"gesture": "ok_sign", "action": "drag"},
-        {"gesture": "pinch", "action": "zoom"},
     ],
     "camera": {
         "index": 0,
@@ -74,6 +83,8 @@ DEFAULTS = {
         "show_fps": True,
         "show_landmarks": True,
         "show_hand_box": True,
+        "show_classic_points": True,
+        "show_classic_outline": True,
     },
     "tracking": {
         "blur_kernel": 5,
@@ -95,6 +106,12 @@ DEFAULTS = {
         "gate_enabled": True,
         "gate_active_seconds": 3.0,
         "gesture_stable_frames": 3,
+        "action_hold_seconds": 2.0,
+        "applications_hold_seconds": 3.0,
+        "video_player_hold_seconds": 3.0,
+        "mode_switch_hold_seconds": 3.0,
+        "scroll_interval": 0.15,
+        "absent_reset_frames": 5,
     },
     "skin": {
         "rebuild_interval": 100,
@@ -111,6 +128,10 @@ DEFAULTS = {
 }
 
 
+# Actions that no longer exist (drag & drop). Old saved files may still contain them.
+REMOVED_ACTIONS = {"drag"}
+
+
 def _merge(base, over):
     """Defaults overlaid with user values (unknown keys ignored, missing keys filled)."""
     out = copy.deepcopy(base)
@@ -124,30 +145,65 @@ def _merge(base, over):
     return out
 
 
+def _coerce_types(base, data):
+    """Coerce scalar values in data to match the types in base."""
+    for k, default_val in base.items():
+        if k not in data:
+            continue
+        val = data[k]
+        if isinstance(default_val, dict) and isinstance(val, dict):
+            _coerce_types(default_val, val)
+        elif isinstance(default_val, bool):
+            data[k] = bool(val) if not isinstance(val, str) else val.lower() in ("true", "1", "yes")
+        elif isinstance(default_val, int):
+            try:
+                data[k] = int(float(val))
+            except (TypeError, ValueError):
+                data[k] = default_val
+        elif isinstance(default_val, float):
+            try:
+                data[k] = float(val)
+            except (TypeError, ValueError):
+                data[k] = default_val
+
+
 def load_parameters(path=PARAMS_FILE):
     """Return the user's saved parameters, or the defaults if no/invalid file."""
     try:
         with open(path, "r", encoding="utf-8") as f:
             user = json.load(f)
     except (OSError, ValueError):
-        return copy.deepcopy(DEFAULTS)
+        user = {}
     if not isinstance(user, dict):
-        return copy.deepcopy(DEFAULTS)
+        user = {}
     merged = _merge(DEFAULTS, user)
-    merged["system_actions"] = [
-        item for item in merged.get("system_actions", [])
-        if isinstance(item, dict) and item.get("gesture") in GESTURES
-    ]
-    merged["applications"] = [
-        item for item in merged.get("applications", [])
-        if isinstance(item, dict) and item.get("gesture") in GESTURES
-    ]
-    merged["video_player"] = [
-        item for item in merged.get("video_player", [])
-        if isinstance(item, dict) and item.get("gesture") in GESTURES
-    ]
+    _coerce_types(DEFAULTS, merged)
+    merged["general"]["auto_video_mode"] = False
+    switch_gesture = merged["general"].get("mode_switch_gesture", "thumbs_up")
+    if switch_gesture not in SWITCH_GESTURES:
+        switch_gesture = "thumbs_up"
+    merged["general"]["mode_switch_gesture"] = switch_gesture
+    permanent = {switch_gesture}
+    for mode in ("system_actions", "applications", "video_player"):
+        seen = set()
+        items = []
+        for item in merged.get(mode, []):
+            if not isinstance(item, dict):
+                continue
+            gesture = item.get("gesture")
+            if gesture in GESTURES and gesture not in permanent and gesture not in seen:
+                seen.add(gesture)
+                item = copy.deepcopy(item)
+                if item.get("action") in REMOVED_ACTIONS:      # old mouse mapping -> does nothing now
+                    item["action"] = "none"
+                items.append(item)
+        merged[mode] = items
     if merged["general"].get("active_mode") not in ("system_actions", "video_player", "applications"):
         merged["general"]["active_mode"] = "system_actions"
+    acts = merged["gestures"].get("actions", {})
+    for name, act in list(acts.items()):
+        if act in REMOVED_ACTIONS:
+            acts[name] = "none"
     try:
         merged["camera"]["index"] = int(merged["camera"]["index"])
     except (TypeError, ValueError):

@@ -1,4 +1,4 @@
-"""Routes GestureEvents to OS-level actions (zoom, drag-and-drop, swipe, etc.)."""
+"""Routes GestureEvents to OS-level actions (zoom, swipe, etc.)."""
 from __future__ import annotations
 
 from typing import Optional
@@ -10,11 +10,12 @@ from Src.interactions.swipe import SwipeController
 class InteractionManager:
     """Decouples gesture recognition from OS input execution."""
 
-    def __init__(self, dispatcher, config: GestureConfig | dict | None = None):
+    def __init__(self, dispatcher, config: GestureConfig | dict | None = None, runner=None):
         self.dispatcher = dispatcher
+        # runner(fn, *args) executes OS actions; the pipeline passes a background one.
+        self._run = runner or (lambda fn, *args: bool(fn(*args)))
         self.config = config if isinstance(config, GestureConfig) else GestureConfig(config)
         self.swipe = SwipeController(self.config)
-        self._dragging = False
         self._zoom_anchor: Optional[float] = None
         self._last_pinch_zoom_time = 0.0
 
@@ -24,31 +25,8 @@ class InteractionManager:
         self.reset()
 
     def reset(self) -> None:
-        if self._dragging:
-            self.dispatcher.mouse_up()
-            self._dragging = False
         self._zoom_anchor = None
         self._last_pinch_zoom_time = 0.0
-
-    def handle_drag(self, active: bool, center: Optional[tuple] = None) -> str:
-        """Handle OK-sign (👌) drag-and-drop."""
-        if not active or not self.config.get("drag_enabled", True):
-            if self._dragging:
-                self.dispatcher.mouse_up()
-                self._dragging = False
-                return "Drag end"
-            return ""
-
-        if not self._dragging:
-            if center is not None:
-                self.dispatcher.move_normalized(center[0], center[1])
-            self.dispatcher.mouse_down()
-            self._dragging = True
-            return "Drag start"
-
-        if center is not None:
-            self.dispatcher.move_normalized(center[0], center[1])
-        return "Dragging"
 
     def handle_handed_pinch_zoom(
         self, hand, reading, now: float, interval: float = 0.15
@@ -68,7 +46,7 @@ class InteractionManager:
             ticks, label = (1, "Zoom in (left pinch)") if wrist_x < 0.5 else (-1, "Zoom out (right pinch)")
 
         if (now - self._last_pinch_zoom_time) >= interval:
-            self.dispatcher.zoom_step(ticks)
+            self._run(self.dispatcher.zoom_step, ticks)
             self._last_pinch_zoom_time = now
         return label
 
@@ -90,7 +68,7 @@ class InteractionManager:
             diff = event.value - self._zoom_anchor
             if abs(diff) >= step:
                 ticks = 1 if diff > 0 else -1
-                self.dispatcher.zoom_step(ticks)
+                self._run(self.dispatcher.zoom_step, ticks)
                 self._zoom_anchor = event.value
             return f"Zoom {event.value:.2f}x"
         return ""
@@ -102,6 +80,5 @@ class InteractionManager:
         action = self.swipe.resolve_action(event) or self.config.action_for(event.name)
         if not action or action == "none":
             return ""
-        if self.dispatcher.execute_action(action):
-            return action
-        return ""
+        self._run(self.dispatcher.execute_action, action)
+        return action

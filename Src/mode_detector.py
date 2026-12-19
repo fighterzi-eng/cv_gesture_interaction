@@ -1,8 +1,9 @@
-"""Detect when a video player or streaming app is active in the foreground."""
+"""Detect YouTube or a video player for a manual-mode suggestion."""
 from __future__ import annotations
 
 import subprocess
 import sys
+import threading
 import time
 from typing import Callable, Tuple
 
@@ -10,18 +11,11 @@ VIDEO_KEYWORDS = (
     "vlc",
     "mpv",
     "youtube",
-    "netflix",
-    "twitch",
-    "disney+",
-    "prime video",
     "quicktime",
     "iina",
     "potplayer",
     "media player",
     "kmplayer",
-    "plex",
-    "crunchyroll",
-    "hbo max",
 )
 
 
@@ -122,41 +116,60 @@ def get_active_window_class() -> str:
 
 
 class VideoModeDetector:
-    """Throttled foreground-window check for automatic video player mode switching."""
+    """Throttled foreground-window check (video-player suggestion + desktop check).
+
+    With background=True the slow window lookup (osascript / xdotool, up to 0.5 s) runs on a helper
+    thread and the is_*_active() calls return the last known value immediately, so the vision loop
+    never waits for it. background=False polls inline (used by tests).
+    """
 
     def __init__(
         self,
         poll_interval: float = 1.0,
         window_fn: Callable[[], Tuple[str, str]] | None = None,
         class_fn: Callable[[], str] | None = None,
+        background: bool = False,
     ):
         self.poll_interval = max(0.1, float(poll_interval))
         self._window_fn = window_fn or get_active_window_info
         self._class_fn = class_fn or get_active_window_class
+        self.background = bool(background)
         self._last_poll = -1e9
-        self._last_active = False
-        self._last_desktop_poll = -1e9
+        self._last_video = False
         self._last_desktop = False
+        self._busy = False
 
-    def is_video_active(self, now: float | None = None) -> bool:
-        now = time.monotonic() if now is None else now
-        if (now - self._last_poll) >= self.poll_interval:
-            self._last_poll = now
-            app_name, title = self._window_fn()
-            self._last_active = is_video_player_title(title, app_name)
-        return self._last_active
-
-    def is_desktop_active(self, now: float | None = None) -> bool:
-        now = time.monotonic() if now is None else now
-        if (now - self._last_desktop_poll) >= self.poll_interval:
-            self._last_desktop_poll = now
+    def _poll_now(self) -> None:
+        try:
             app_name, title = self._window_fn()
             class_name = self._class_fn()
+            self._last_video = is_video_player_title(title, app_name)
             self._last_desktop = is_desktop_window(app_name, title, class_name)
+        except Exception:
+            pass
+        finally:
+            self._busy = False
+
+    def _refresh(self, now: float | None) -> None:
+        now = time.monotonic() if now is None else now
+        if (now - self._last_poll) < self.poll_interval or self._busy:
+            return
+        self._last_poll = now
+        self._busy = True
+        if self.background:
+            threading.Thread(target=self._poll_now, name="GRASP-WindowPoll", daemon=True).start()
+        else:
+            self._poll_now()
+
+    def is_video_active(self, now: float | None = None) -> bool:
+        self._refresh(now)
+        return self._last_video
+
+    def is_desktop_active(self, now: float | None = None) -> bool:
+        self._refresh(now)
         return self._last_desktop
 
     def reset(self) -> None:
         self._last_poll = -1e9
-        self._last_active = False
-        self._last_desktop_poll = -1e9
+        self._last_video = False
         self._last_desktop = False

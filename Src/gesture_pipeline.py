@@ -8,16 +8,24 @@ from typing import Optional
 import numpy as np
 
 from .action_dispatcher import ActionDispatcher
+from .action_runner import ActionRunner
 from .gestures.dynamic_gestures import DynamicGestureRecognizer
 from .gestures.gesture_config import GestureConfig
 from .gestures.gesture_history import GestureHistory
 from .gesture_classifier import GestureClassifier
 from .hand_gate import ClassicHandDetector, HandGate, HandObservation
-from .hand_landmark import MediaPipeHandTracker
 from .interactions.interaction_manager import InteractionManager
 from .interactions.pinch import PinchDetector
 from .interactions.zoom import TwoHandZoomController, ZoomState
 from .mode_detector import VideoModeDetector
+
+
+# "model" keys that only change timing / hold behaviour, not the MediaPipe model itself
+_MODEL_RUNTIME_KEYS = (
+    "gate_enabled", "gate_active_seconds", "gesture_stable_frames", "action_hold_seconds",
+    "applications_hold_seconds", "video_player_hold_seconds", "mode_switch_hold_seconds",
+    "scroll_interval", "absent_reset_frames", "enabled",
+)
 
 
 @dataclass
@@ -31,13 +39,17 @@ class PipelineResult:
     pending_gesture: Optional[str] = None
     confirm_progress: float = 0.0
     confirm_remaining: float = 0.0
+    confirm_total: float = 0.0
     active_mode: str = "system_actions"
+    mode_switched: bool = False
+    video_suggestion: bool = False
+    action_done: bool = False      # an action was triggered on this frame (toast shows "done")
 
 
 class GesturePipeline:
     """No Qt dependencies; receives BGR frames and returns plain result data."""
 
-    def __init__(self, params: dict):
+    def __init__(self, params: dict, async_actions: bool = True):
         self.params = params
         self.detector = ClassicHandDetector(params)
         model = params["model"]
@@ -46,6 +58,8 @@ class GesturePipeline:
         g_cfg = GestureConfig(params.get("gestures"))
         self.classifier = GestureClassifier(g_cfg.data)
         self.dispatcher = ActionDispatcher(params)
+        # OS actions run on their own thread so a slow screenshot/volume/app launch never stalls vision.
+        self.actions = ActionRunner(enabled=async_actions)
         self.history = GestureHistory(
             max_frames=int(g_cfg.get("history_size", 24)),
             window_seconds=float(g_cfg.get("history_window_s", 0.85)),
@@ -53,9 +67,10 @@ class GesturePipeline:
         self.dynamic = DynamicGestureRecognizer(g_cfg)
         self.pinch = PinchDetector(g_cfg)
         self.zoom = TwoHandZoomController(g_cfg)
-        self.interactions = InteractionManager(self.dispatcher, g_cfg)
-        self.mode_detector = VideoModeDetector(poll_interval=1.0)
+        self.interactions = InteractionManager(self.dispatcher, g_cfg, runner=self.actions.run)
+        self.mode_detector = VideoModeDetector(poll_interval=1.0, background=async_actions)
         self._active_mode = self.params.get("general", {}).get("active_mode", "system_actions")
+        self._video_title_active = False
         self._last_gesture = None
         self._stable_count = 0
         self._gesture_since = 0.0
@@ -65,10 +80,23 @@ class GesturePipeline:
         self._last_gate_check = 0.0
         self._last_observation: Optional[HandObservation] = None
         self._was_gate_active = False
+        self._moving = False
+        self._detector_sig = self._signature(params, ("tracking", "skin"))
+        self._model_sig = self._signature(params, ("model",), ignore=_MODEL_RUNTIME_KEYS)
+
+    @staticmethod
+    def _signature(params: dict, sections, ignore=()):
+        return repr({
+            s: {k: v for k, v in (params.get(s) or {}).items() if k not in ignore}
+            for s in sections
+        })
 
     def reconfigure(self, params: dict) -> None:
         self.params = params
-        self.detector.reconfigure(params)
+        detector_sig = self._signature(params, ("tracking", "skin"))
+        if detector_sig != self._detector_sig:            # skin model / motion model restart only if needed
+            self.detector.reconfigure(params)
+            self._detector_sig = detector_sig
         model = params["model"]
         self.gate.configure(model["gate_enabled"], model["gate_active_seconds"])
         self.dispatcher.update(params)
@@ -86,12 +114,15 @@ class GesturePipeline:
         self.zoom.reset()
         self.interactions.configure(g_cfg)
         self.mode_detector.reset()
+        self._video_title_active = False
         self._active_mode = self.params.get("general", {}).get("active_mode", "system_actions")
-        if self.tracker:
-            self.tracker.close()
-            self.tracker = None
+        model_sig = self._signature(params, ("model",), ignore=_MODEL_RUNTIME_KEYS)
+        if model_sig != self._model_sig:                  # MediaPipe is only reloaded when its own settings change
+            self._model_sig = model_sig
+            if self.tracker:
+                self.tracker.close()
+                self.tracker = None
         self._reset_stability()
-        self.dispatcher.reset_cursor()
         self._last_gate_check = 0.0
         self._last_observation = None
         self._was_gate_active = False
@@ -116,7 +147,6 @@ class GesturePipeline:
         if (frame is None or not isinstance(frame, np.ndarray)
                 or frame.ndim != 3 or frame.shape[2] != 3 or frame.size == 0):
             self._reset_stability()
-            self.dispatcher.reset_cursor()
             return PipelineResult(
                 observation=None,
                 gate_active=False,
@@ -128,16 +158,20 @@ class GesturePipeline:
         base_mode = general.get("active_mode", "system_actions")
         if base_mode not in ("system_actions", "video_player", "applications"):
             base_mode = "system_actions"
-        if general.get("auto_video_mode", True) and self.mode_detector.is_video_active(now=now):
-            active_mode = "video_player"
-        else:
-            active_mode = base_mode
+        active_mode = base_mode
         if active_mode != self._active_mode:
             self._active_mode = active_mode
             self._reset_stability()
-            self.dispatcher.reset_cursor()
 
         try:
+            video_active = self.mode_detector.is_video_active(now=now)
+            video_suggestion = (
+                video_active
+                and not self._video_title_active
+                and active_mode != "video_player"
+            )
+            self._video_title_active = video_active
+
             if self.params["model"]["gate_enabled"]:
                 interval = 0.15 if self._was_gate_active else 0.08
                 if need_visuals or self._last_observation is None or (now - self._last_gate_check) >= interval:
@@ -158,10 +192,10 @@ class GesturePipeline:
                 observation=observation,
                 gate_active=active,
                 active_mode=active_mode,
+                video_suggestion=video_suggestion,
             )
             if not self.params["model"].get("enabled", True) or not active:
                 self._reset_stability()
-                self.dispatcher.reset_cursor()
                 self.history.clear()
                 self.pinch.reset()
                 self.zoom.reset()
@@ -172,6 +206,16 @@ class GesturePipeline:
             hands = self.tracker.process_all(frame, timestamp_ms=int(now * 1000))
             hand = hands[0] if hands else None
             result.hand = hand
+            if hands:                       # a hand the model really sees keeps the gate open (still holds don't time out)
+                self.gate.update(True, now=now)
+
+            gesture = self.classifier.classify(hand)
+            if self._handle_mode_switch(gesture, now, result):
+                self._stop_moving()
+                return result
+            if self._handle_move_mouse(hand, gesture, active_mode, now, result):
+                return result
+            self._stop_moving()
 
             for idx, h in enumerate(hands[:2]):
                 self.history.push(h, now, hand_id=idx)
@@ -189,26 +233,9 @@ class GesturePipeline:
                 if zoom_text:
                     result.action_text = zoom_text
             if two_hand_zoom_active:
-                self.interactions.handle_drag(False, None)
                 self.history.clear()
                 self._reset_stability()
                 return result
-
-            gesture = self.classifier.classify(hand)
-            if gesture == "ok_sign" and hand is not None:
-                pts = hand.points
-                ok_center = (
-                    float((pts[4][0] + pts[8][0]) * 0.5),
-                    float((pts[4][1] + pts[8][1]) * 0.5),
-                )
-                drag_text = self.interactions.handle_drag(True, ok_center)
-                result.gesture = "ok_sign"
-                result.action_text = drag_text or "Drag"
-                self.history.clear()
-                self._reset_stability()
-                return result
-
-            self.interactions.handle_drag(False, None)
 
             pinch_hand = None
             pinch_reading = None
@@ -238,16 +265,17 @@ class GesturePipeline:
             model_cfg = self.params["model"]
             required = max(1, int(model_cfg.get("gesture_stable_frames", 3)))
             absent_reset = max(required, int(model_cfg.get("absent_reset_frames", 5)))
-            hold_seconds = max(0.0, float(model_cfg.get("action_hold_seconds", 0.4)))
+            hold_key = {
+                "applications": "applications_hold_seconds",
+                "video_player": "video_player_hold_seconds",
+            }.get(active_mode, "action_hold_seconds")
+            hold_seconds = max(0.0, float(model_cfg.get(hold_key, 2.0)))
             scroll_interval = max(0.0, float(model_cfg.get("scroll_interval", 0.15)))
 
             if gesture is None:
                 self._absent_frames += 1
-                self._last_gesture = None
-                self._stable_count = 0
                 if self._absent_frames >= absent_reset:
-                    self._last_dispatched = None
-                    self.dispatcher.reset_cursor()
+                    self._reset_stability()
                 return result
 
             self._absent_frames = 0
@@ -269,33 +297,8 @@ class GesturePipeline:
                 action = mapping.get("action")
 
                 if effective_mode == "applications" and not self.mode_detector.is_desktop_active(now=now):
-                    self.dispatcher.reset_cursor()
                     result.action_text = "Desktop only"
-                elif (
-                    effective_mode == "system_actions"
-                    and (not mapping or action == "none")
-                    and self.mode_detector.is_desktop_active(now=now)
-                    and self.dispatcher.mapping_for_mode(gesture, "applications") is not None
-                ):
-                    effective_mode = "applications"
-                    result.action_text = self.dispatcher.describe_mode(gesture, effective_mode)
-                    mapping = self.dispatcher.mapping_for_mode(gesture, effective_mode) or {}
-                    action = mapping.get("action")
-                    elapsed = now - self._gesture_since
-                    if self._last_dispatched != gesture:
-                        if elapsed < hold_seconds:
-                            result.pending_gesture = gesture
-                            result.confirm_progress = min(1.0, elapsed / max(hold_seconds, 1e-6))
-                            result.confirm_remaining = max(0.0, hold_seconds - elapsed)
-                        elif self.dispatcher.dispatch_mode(gesture, effective_mode):
-                            self._last_dispatched = gesture
-                elif effective_mode in ("system_actions", "video_player") and action == "move_mouse":
-                    self.dispatcher.move_cursor(
-                        hand,
-                        (frame.shape[1], frame.shape[0]),
-                    )
                 else:
-                    self.dispatcher.reset_cursor()
                     is_repeat = (
                         (effective_mode == "system_actions" and action in ("scroll_up", "scroll_down", "volume_up", "volume_down"))
                         or (effective_mode == "video_player" and mapping.get("key") in ("↑", "↓", "up", "down"))
@@ -303,21 +306,20 @@ class GesturePipeline:
                     if is_repeat:
                         elapsed = now - self._gesture_since
                         if elapsed < hold_seconds:
-                            result.pending_gesture = gesture
-                            result.confirm_progress = min(1.0, elapsed / max(hold_seconds, 1e-6))
-                            result.confirm_remaining = max(0.0, hold_seconds - elapsed)
+                            self._set_pending(result, gesture, elapsed, hold_seconds)
                         elif (now - self._last_scroll_time) >= scroll_interval:
-                            if self.dispatcher.dispatch_mode(gesture, effective_mode):
+                            if self.actions.run(self.dispatcher.dispatch_mode, gesture, effective_mode):
                                 self._last_scroll_time = now
-                    elif mapping and action != "none" and self._last_dispatched != gesture:
+                                result.action_done = True
+                    elif mapping and action not in ("none", "move_mouse") and self._last_dispatched != gesture:
                         elapsed = now - self._gesture_since
                         if elapsed < hold_seconds:
-                            result.pending_gesture = gesture
-                            result.confirm_progress = min(1.0, elapsed / max(hold_seconds, 1e-6))
-                            result.confirm_remaining = max(0.0, hold_seconds - elapsed)
-                        else:
-                            if self.dispatcher.dispatch_mode(gesture, effective_mode):
-                                self._last_dispatched = gesture
+                            self._set_pending(result, gesture, elapsed, hold_seconds)
+                        elif self.actions.run(self.dispatcher.dispatch_mode, gesture, effective_mode):
+                            # fire once per hold: release (or change gesture) to trigger it again
+                            self._gesture_since = now
+                            self._last_dispatched = gesture
+                            result.action_done = True
 
         except Exception as exc:
             traceback.print_exc()
@@ -325,7 +327,96 @@ class GesturePipeline:
 
         return result
 
+    def _handle_mode_switch(self, gesture, now: float, result: PipelineResult) -> bool:
+        switch_gesture = self.params["general"].get("mode_switch_gesture", "thumbs_up")
+        if gesture != switch_gesture:
+            return False
+
+        required = max(1, int(self.params["model"].get("gesture_stable_frames", 3)))
+        self._absent_frames = 0
+        if gesture == self._last_gesture:
+            self._stable_count += 1
+        else:
+            self._last_gesture = gesture
+            self._stable_count = 1
+            self._gesture_since = now
+        result.gesture = gesture
+
+        if self._stable_count < required or self._last_dispatched == gesture:
+            return True
+
+        modes = ("system_actions", "applications", "video_player")
+        current = result.active_mode
+        next_mode = modes[(modes.index(current) + 1) % len(modes)]
+        labels = {
+            "system_actions": "General",
+            "applications": "App shortcuts",
+            "video_player": "Video player",
+        }
+        switch_hold = max(0.0, float(self.params["model"].get("mode_switch_hold_seconds", 3.0)))
+        elapsed = now - self._gesture_since
+        if elapsed < switch_hold:
+            result.action_text = f"Switch to {labels[next_mode]}"
+            result.pending_gesture = gesture
+            result.confirm_progress = min(1.0, elapsed / max(switch_hold, 1e-6))
+            result.confirm_remaining = max(0.0, switch_hold - elapsed)
+            result.confirm_total = switch_hold
+            return True
+
+        self.params["general"]["active_mode"] = next_mode
+        self._active_mode = next_mode
+        self.interactions.reset()
+        self.pinch.reset()
+        self.zoom.reset()
+        self.history.clear()
+        self._gesture_since = now
+        self._last_dispatched = None
+        result.active_mode = next_mode
+        result.mode_switched = True
+        result.action_text = f"Switched to {labels[next_mode]}"
+        return True
+    def _handle_move_mouse(self, hand, gesture, mode: str, now: float, result: PipelineResult) -> bool:
+        """Cursor follows the index fingertip. Only in General mode, and only for the gesture the user
+        mapped to "Move mouse" there. Video / App modes never reach this."""
+        if mode != "system_actions" or hand is None or gesture is None:
+            return False
+        mapping = self.dispatcher.mapping_for_mode(gesture, "system_actions") or {}
+        if mapping.get("action") != "move_mouse":
+            return False
+
+        required = min(2, max(1, int(self.params["model"].get("gesture_stable_frames", 3))))
+        self._absent_frames = 0
+        if gesture == self._last_gesture:
+            self._stable_count += 1
+        else:
+            self._last_gesture = gesture
+            self._stable_count = 1
+            self._gesture_since = now
+        result.gesture = gesture
+        result.action_text = "Move mouse"
+        if self._stable_count >= required:
+            self._moving = True
+            # newest position only, executed on the action thread (never blocks vision)
+            self.actions.run_latest(
+                "cursor", self.dispatcher.move_normalized,
+                float(hand.points[8][0]), float(hand.points[8][1]),
+            )
+        return True
+
+    def _stop_moving(self) -> None:
+        if self._moving:
+            self._moving = False
+            self.dispatcher.reset_cursor()
+
+    @staticmethod
+    def _set_pending(result: PipelineResult, gesture, elapsed: float, hold_seconds: float) -> None:
+        result.pending_gesture = gesture
+        result.confirm_progress = min(1.0, elapsed / max(hold_seconds, 1e-6))
+        result.confirm_remaining = max(0.0, hold_seconds - elapsed)
+        result.confirm_total = hold_seconds
+
     def _reset_stability(self):
+        self._stop_moving()
         self._last_gesture = None
         self._stable_count = 0
         self._gesture_since = 0.0
@@ -333,6 +424,7 @@ class GesturePipeline:
         self._last_dispatched = None
 
     def close(self):
+        self.actions.close()
         if self.tracker:
             self.tracker.close()
             self.tracker = None

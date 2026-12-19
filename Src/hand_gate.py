@@ -59,7 +59,7 @@ class ClassicHandDetector:
             self._blur += 1
 
         self._bg = cv2.createBackgroundSubtractorMOG2(
-            history=500,
+            history=max(1, int(tracking["motion_history"])),
             varThreshold=max(10, int(tracking["motion_var_threshold"]) * 3),
             detectShadows=False,
         )
